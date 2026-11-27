@@ -12,8 +12,10 @@ export default function OfflinePage() {
     <OfflineApp
       fallback={
         <main className="card mt-8 items-start">
-          <h1 className="font-display text-2xl font-bold">No connection</h1>
-          <p className="text-muted">Open WorkoutFlex once with a connection and it works offline after that. Sets you ticked are kept on this phone.</p>
+          <h1 className="font-display text-2xl font-bold">No network connection</h1>
+          <p className="text-muted">
+            WorkoutFlex can&apos;t reach the server and there&apos;s no saved copy on this phone yet. Open it once with a connection and it works offline after that. Sets you ticked are kept on this phone.
+          </p>
           <RetryButton />
         </main>
       }

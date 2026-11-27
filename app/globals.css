@@ -115,6 +115,31 @@ input[type="date"].input::-webkit-date-and-time-value {
   text-align: left;
 }
 
+/* Bottom sheets and the iPhone keyboard (components/KeyboardInset.tsx keeps --kb and --vvh up to date).
+   The keyboard covers the bottom of the screen without shrinking the page, so the overlay is padded by its
+   height (the sheet then sits on top of it) and the sheet is never taller than what's still visible. */
+.sheet-overlay {
+  padding-bottom: var(--kb, 0px);
+}
+.sheet-max {
+  max-height: min(85dvh, calc(var(--vvh, 100dvh) - 8px));
+}
+.sheet-max-short {
+  max-height: min(70dvh, calc(var(--vvh, 100dvh) - 8px));
+}
+/* Centred on wider screens: the overlay's own padding there, plus the keyboard */
+@media (min-width: 640px) {
+  .sheet-overlay {
+    padding-bottom: calc(1rem + var(--kb, 0px));
+  }
+  .sheet-max {
+    max-height: min(85dvh, calc(var(--vvh, 100dvh) - 2rem));
+  }
+  .sheet-max-short {
+    max-height: min(70dvh, calc(var(--vvh, 100dvh) - 2rem));
+  }
+}
+
 /* race-bib safety pins */
 .bib-pin {
   @apply absolute h-[9px] w-[9px] rounded-full border border-line bg-bg;

@@ -350,6 +350,9 @@ export interface RowProps {
   onRemoveAdded?: () => void;
   /** Whether a new set of this exercise ticks off the day's last planned set: then no rest timer starts */
   finishesDay?: (key: string) => boolean;
+  /** Rows added to this exercise with "+ Set", kept by the day so they survive the row closing and a superset's rounds count them */
+  extraRows?: number;
+  onExtraRows?: (n: number) => void;
 }
 
 /** How a row in a superset moves on: no rest mid-round, one rest after the round, then the next exercise */
@@ -386,6 +389,8 @@ export function ExerciseRow({
   finishesDay,
   added,
   onRemoveAdded,
+  extraRows,
+  onExtraRows,
 }: RowProps) {
   const parsed = parseLine(line);
   const { sets, unit, today, openHistory, info, nameOf } = useSets();
@@ -515,6 +520,8 @@ export function ExerciseRow({
           superset={superset}
           goto={goto}
           finishesDay={finishesDay}
+          extraRows={extraRows}
+          onExtraRows={onExtraRows}
         />
       )}
       {open && !logDate && (
@@ -572,9 +579,13 @@ function SetTable({
   superset,
   goto,
   finishesDay,
+  extraRows,
+  onExtraRows,
 }: {
   goto?: Goto;
   finishesDay?: (key: string) => boolean;
+  extraRows?: number;
+  onExtraRows?: (n: number) => void;
   inset?: boolean;
   /** More buttons for the row's action bar, e.g. Swap */
   actions?: React.ReactNode;
@@ -602,7 +613,9 @@ function SetTable({
   const lightSession = light || isLightDate(planDate);
   // Every set hit the top of the range last time: the grey numbers move up a step
   const suggested = lightSession || exercise.load !== "weight" ? null : suggestWeight(all.find((s) => s.date < date && !s.light), target, unit);
-  const [extra, setExtra] = useState(0);
+  // Rows added with "+ Set": kept by the day when it's given (so a superset's rounds count them), else here
+  const [ownExtra, setOwnExtra] = useState(0);
+  const extra = extraRows ?? ownExtra;
   // Set numbers are unique per date and exercise, not per workout. When another workout's sets for this exercise
   // were logged on this date (a later day done early, a workout repeated), this day's rows step around their
   // numbers: saving under one of them would overwrite that set
@@ -618,7 +631,14 @@ function SetTable({
     for (let i = 1; ; i++) if (!taken.has(i) && ++k === n) return i;
   };
   const rowOf = (setNo: number) => setNo - [...taken].filter((x) => x < setNo).length;
-  const rowCount = Math.max(target.sets, done.length ? rowOf(done[done.length - 1].set_no) : 0) + extra;
+  // The planned rows and the added ones, and never fewer than what's logged
+  const rowCount = Math.max(target.sets + extra, done.length ? rowOf(done[done.length - 1].set_no) : 0);
+  /** "+ Set": one more empty row after the last one shown */
+  const addRow = () => {
+    const n = rowCount + 1 - target.sets;
+    if (onExtraRows) onExtraRows(n);
+    else setOwnExtra(n);
+  };
   const change = done.length >= Math.min(target.sets, prev?.sets.length ?? target.sets) ? compareSession(all, done[0]?.date ?? date) : null;
   const timed = exercise.load === "time";
   // Bodyweight and timed work can carry optional weight (weighted plank, dip belt…): on when it did last time
@@ -661,7 +681,7 @@ function SetTable({
           each={target.each}
           setNo={nextSet}
           onDone={(sec, finished) => {
-            if (nextSet > rowCount) setExtra((x) => x + 1);
+            if (nextSet > rowCount) addRow();
             setFill({ setNo: nextSet, sec, commit: finished, n: Date.now() });
           }}
         />
@@ -734,7 +754,7 @@ function SetTable({
         </p>
       ) : (
         <div className="flex flex-wrap items-center gap-1.5">
-          <button type="button" className="btn-ghost px-3 text-xs" onClick={() => setExtra((x) => x + 1)}>
+          <button type="button" className="btn-ghost px-3 text-xs" onClick={addRow}>
             + Set
           </button>
           {exercise.load !== "weight" && (
@@ -780,13 +800,13 @@ function QuickHistory({ exercise, past, onClose }: { exercise: Exercise; past: S
   }, [onClose]);
 
   return (
-    <div className="fixed inset-0 z-[55] flex items-end justify-center overscroll-contain bg-black/60 sm:items-center sm:p-4" onClick={onClose} role="presentation">
+    <div className="fixed inset-0 z-[55] sheet-overlay flex items-end justify-center overscroll-contain bg-black/60 sm:items-center sm:p-4" onClick={onClose} role="presentation">
       <div
         role="dialog"
         aria-modal="true"
         aria-label={`${name}: last sessions`}
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[70dvh] w-full max-w-[480px] flex-col gap-2 overflow-y-auto rounded-t-2xl border border-line bg-surface p-4 pb-[max(16px,env(safe-area-inset-bottom,0px))] sm:rounded-2xl"
+        className="sheet-max-short flex w-full max-w-[480px] flex-col gap-2 overflow-y-auto rounded-t-2xl border border-line bg-surface p-4 pb-[max(16px,env(safe-area-inset-bottom,0px))] sm:rounded-2xl"
       >
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
@@ -891,8 +911,10 @@ function SetRowView({
 
   // Grey placeholders: the suggested step up, else the set before / last session's numbers, else the plan's target.
   // Ticking with a field left empty logs its grey number, so a repeat of the set before is one tap.
+  // Reps are always what was done last (the plan's number only the first time), also beside a suggested weight:
+  // showing the plan's 8 after a session of 15s reads as "you did 8"
   const phW = suggested != null ? String(Number(suggested.toFixed(2))) : last?.weight_kg ? fmtWeight(Number(last.weight_kg), unit) : "";
-  const phR = String((timed ? last?.duration_sec ?? target.sec : suggested != null ? target.reps : last?.reps ?? target.reps) ?? "");
+  const phR = String((timed ? last?.duration_sec ?? target.sec : last?.reps ?? target.reps) ?? "");
   const parse = (v: string) => (v.trim() === "" ? null : Number(v.replace(",", ".")));
 
   const commit = (countOverride?: number) => {
@@ -1057,13 +1079,13 @@ function ExerciseSheet({ exerciseKey, focus, onClose }: { exerciseKey: string; f
   const yHi = vals.length ? yLo + Math.max(4, Math.ceil((Math.max(...vals) * 1.1 - yLo) / 4) * 4) : 4;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center overscroll-contain bg-black/60 sm:items-center sm:p-4" onClick={onClose} role="presentation">
+    <div className="fixed inset-0 z-50 sheet-overlay flex items-end justify-center overscroll-contain bg-black/60 sm:items-center sm:p-4" onClick={onClose} role="presentation">
       <div
         role="dialog"
         aria-modal="true"
         aria-label={ex.name}
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[85dvh] w-full max-w-[720px] flex-col gap-3 overflow-y-auto rounded-t-2xl border border-line bg-surface p-4 pb-[max(16px,env(safe-area-inset-bottom,0px))] sm:rounded-2xl"
+        className="sheet-max flex w-full max-w-[720px] flex-col gap-3 overflow-y-auto rounded-t-2xl border border-line bg-surface p-4 pb-[max(16px,env(safe-area-inset-bottom,0px))] sm:rounded-2xl"
       >
         <div className="flex items-center justify-between gap-3">
           <div>

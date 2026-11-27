@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 import "./globals.css";
 import ServiceWorker from "@/components/ServiceWorker";
+import KeyboardInset from "@/components/KeyboardInset";
 
 // Font files live in app/fonts (latin subsets from Fontsource), so neither the page nor the build waits on Google.
 // A stylesheet from fonts.googleapis.com blocked the first paint, so on a weak gym signal a relaunched home-screen
@@ -54,6 +55,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         <div className="mx-auto flex max-w-[720px] flex-col gap-4">{children}</div>
         <ServiceWorker />
+        <KeyboardInset />
       </body>
     </html>
   );

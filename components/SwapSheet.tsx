@@ -72,13 +72,30 @@ export function SwapSheet({
   const shownChip: Chip = q.trim() && chip === "suggested" ? "all" : chip;
   const swapped = !!original && !!current && current.key !== original.key;
 
+  // Typing on a phone: the sheet sits on top of the keyboard (`sheet-overlay`, `sheet-max`), which leaves about
+  // half the screen. While the search box is in use the filter chips step aside, so the results get that room.
+  const [typing, setTyping] = useState(false);
+  const leave = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const toTop = () => panelRef.current?.scrollTo({ top: 0 });
+  const startTyping = () => {
+    if (leave.current) clearTimeout(leave.current);
+    setTyping(true);
+  };
+  // A tap on a result blurs the box first: wait for the tap to land before anything moves
+  const stopTyping = () => {
+    leave.current = setTimeout(() => setTyping(false), 300);
+  };
+  useEffect(() => () => void (leave.current && clearTimeout(leave.current)), []);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     document.addEventListener("keydown", onKey);
     const overflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     // Not the search box: the keyboard would cover the suggestions
-    cancelRef.current?.focus({ preventScroll: true });
+    // (and not again when this runs a second time mid-search: that would put the keyboard away)
+    if (!panelRef.current?.contains(document.activeElement)) cancelRef.current?.focus({ preventScroll: true });
     return () => {
       document.removeEventListener("keydown", onKey);
       document.body.style.overflow = overflow;
@@ -100,13 +117,14 @@ export function SwapSheet({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center overscroll-contain bg-black/60 sm:items-center sm:p-4" onClick={onClose} role="presentation">
+    <div className="fixed inset-0 z-50 sheet-overlay flex items-end justify-center overscroll-contain bg-black/60 sm:items-center sm:p-4" onClick={onClose} role="presentation">
       <div
         role="dialog"
         aria-modal="true"
         aria-label={current ? `Swap ${current.name}` : "Add an exercise"}
+        ref={panelRef}
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[85dvh] w-full max-w-[520px] flex-col overflow-y-auto rounded-t-2xl border border-line bg-surface pb-[max(16px,env(safe-area-inset-bottom,0px))] sm:rounded-2xl"
+        className="sheet-max flex w-full max-w-[520px] flex-col overflow-y-auto rounded-t-2xl border border-line bg-surface pb-[max(16px,env(safe-area-inset-bottom,0px))] sm:rounded-2xl"
       >
         <div className="sticky top-0 z-[1] flex flex-col gap-2 border-b border-line bg-surface px-4 pb-2 pt-4">
           <div className="flex items-center justify-between gap-3">
@@ -133,9 +151,16 @@ export function SwapSheet({
             onChange={(e) => {
               setQ(e.target.value);
               setLimit(40);
+              // The best matches are at the top
+              toTop();
             }}
+            onFocus={startTyping}
+            onBlur={stopTyping}
+            // "Search" on the keyboard puts it away, leaving the results
+            onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
             className="input"
           />
+          <div className={typing ? "hidden" : "contents"}>
           <div className="-mx-1 flex gap-1.5 overflow-x-auto px-1 [scrollbar-width:none]" role="group" aria-label="Show">
             {((adding ? ["all", ...MUSCLE_GROUPS] : ["suggested", "all", ...MUSCLE_GROUPS]) as Chip[]).map((c) => (
               <button
@@ -159,6 +184,7 @@ export function SwapSheet({
               setLimit(40);
             }}
           />
+          </div>
         </div>
 
         <ul className="flex flex-col divide-y divide-line px-2">

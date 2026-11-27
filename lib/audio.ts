@@ -6,8 +6,13 @@
 //
 // Rules: nothing here runs on page load or when the app comes back to the screen. A context is only made
 // inside a tap (`prime()`, or a sound played from a tap); a sound played later, e.g. from a timer, reuses that
-// context or stays silent. It is closed again once idle, so iOS has nothing to resume when the app returns.
-// Sounds only play while the page is on screen.
+// context or stays silent. Sounds only play while the page is on screen.
+//
+// One context is kept for the whole workout (LINGER_MS after its last use), not one per rest: every new
+// context makes iOS start the page's audio session again, and that start is the moment music can be cut off.
+// A superset showed it: the first exercise's tick ends the rest (which used to close the context) and the
+// second one's starts the next rest (a new context, a new session), so the music stopped on the second tick.
+// It is closed when the app leaves the screen with no timer counting, so iOS has nothing to resume on return.
 
 type SessionNavigator = Navigator & { audioSession?: { type: string } };
 
@@ -15,6 +20,9 @@ let ctx: AudioContext | null = null;
 /** Kept open between sounds (a rest timer is counting down) instead of closing when idle */
 let held = false;
 let idle: ReturnType<typeof setTimeout> | null = null;
+/** How long an unused context stays open: longer than any rest or the gap between two sets */
+const LINGER_MS = 15 * 60_000;
+let watching = false;
 
 /** Whether this browser can mix sounds with other apps' audio. False means every call here is silent. */
 export function canPlay(): boolean {
@@ -26,6 +34,9 @@ function ambient(): boolean {
   if (!canPlay()) return false;
   const s = (navigator as SessionNavigator).audioSession!;
   try {
+    // Before a new context the type is set again even when it already reads "ambient": the session it starts
+    // must be an ambient one, and a session iOS ended with the last context isn't promised to remember
+    if (!ctx && s.type === "ambient") s.type = "auto";
     if (s.type !== "ambient") s.type = "ambient";
     return s.type === "ambient";
   } catch {
@@ -42,6 +53,8 @@ export function prime(hold = false): boolean {
   if (hold) held = true;
   try {
     ctx ??= new AudioContext();
+    watch();
+    linger();
     if (ctx.state !== "running") void ctx.resume().catch(() => {});
     return true;
   } catch {
@@ -50,10 +63,27 @@ export function prime(hold = false): boolean {
   }
 }
 
-/** Done with audio for now: close the context (after any sound still playing), so iOS has nothing to bring back */
+/** Done with audio for now. The context stays for the next set's rest; it closes after LINGER_MS unused. */
 export function release() {
   held = false;
-  if (!idle) close();
+  linger();
+}
+
+function linger() {
+  if (idle) clearTimeout(idle);
+  idle = setTimeout(() => {
+    idle = null;
+    if (!held) close();
+  }, LINGER_MS);
+}
+
+/** Leaving the screen with no timer counting: close, so iOS has no audio of ours to bring back on return */
+function watch() {
+  if (watching) return;
+  watching = true;
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden" && !held) close();
+  });
 }
 
 function close() {
@@ -92,12 +122,7 @@ function play(notes: Note[]) {
         o.stop(t0 + at + len);
       }
     } catch {}
-    if (idle) clearTimeout(idle);
-    const end = Math.max(...notes.map(([at, , len]) => at + len));
-    idle = setTimeout(() => {
-      idle = null;
-      if (!held) close();
-    }, end * 1000 + 3000);
+    linger();
   };
   // Only play right away: a suspended context would otherwise play stale beeps whenever it resumes
   if (c.state === "running") go();

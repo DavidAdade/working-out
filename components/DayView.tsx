@@ -148,7 +148,22 @@ export function DayBlocks({
     if (x || !id.startsWith("add-") || !added.includes(id.slice(4))) return x;
     return { id, key: id.slice(4), sets: addedExercise(id.slice(4)).target.sets };
   };
-  const membersOf = (g: DayGroup) => g.rows.flatMap((r) => rowOf(r) ?? []);
+  // Rows added with "+ Set", per row: a superset's rounds go on through them, so adding a set to one exercise
+  // (or to each) keeps "what's next" right instead of the group closing at the planned count
+  const [extras, setExtras] = useState<Record<string, number>>({});
+  const membersOf = (g: DayGroup) => g.rows.flatMap((r) => rowOf(r) ?? []).map((m) => ({ ...m, sets: m.sets + (extras[m.id] ?? 0) }));
+  // A superset is shown as one run of rows where its first exercise is, wherever the others sit in the workout
+  // (the first and the last exercise paired end up next to each other, so the next set is never a screen away)
+  const rowsAt = (id: string): string[] => {
+    const g = groupAt(id);
+    return g ? (g.rows[0] === id ? g.rows : []) : [id];
+  };
+  /** The loggable plan rows in the order they're shown: where "next" goes */
+  const seq = useMemo(() => {
+    const pos = new Map(slots.flatMap((sl) => rowsAt(sl.id)).map((id, i) => [id, i]));
+    return [...order].sort((a, b) => (pos.get(a.id) ?? 0) - (pos.get(b.id) ?? 0));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [order, slots, groups]);
   const isOpen = (id: string) => openId === id || (!!openId && !!groupAt(id)?.rows.includes(openId));
   const toggle = (id: string) => setOpenId(isOpen(id) ? null : id);
   // Landing on a superset: the unfinished exercise in it with the fewest sets, so rounds stay in step
@@ -160,16 +175,16 @@ export function DayBlocks({
   };
   // On the Today tab, start on the first exercise you haven't finished
   useEffect(() => {
-    if (logOpen && logDate) setOpenId((cur) => cur ?? enter(order.find(unfinished))?.id ?? null);
+    if (logOpen && logDate) setOpenId((cur) => cur ?? enter(seq.find(unfinished))?.id ?? null);
     // Only on first render: re-running would reopen rows you closed
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   /** The day's next unfinished exercise after row `id` (wrapping round), skipping `not`; a superset is entered at its furthest-behind member */
   const nextAfter = (id: string, not: string[] = []) => {
-    const i = order.findIndex((x) => x.id === id);
+    const i = seq.findIndex((x) => x.id === id);
     const open = (x: DayExercise) => unfinished(x) && !not.includes(x.id);
-    return enter(order.slice(i + 1).find(open) ?? order.slice(0, Math.max(i, 0)).find(open));
+    return enter(seq.slice(i + 1).find(open) ?? seq.slice(0, Math.max(i, 0)).find(open));
   };
 
   // The rest timer's "Next set": open that exercise and bring its next set into view (from another tab or page too)
@@ -345,7 +360,8 @@ export function DayBlocks({
         // Counts with the set being logged right now
         const step = nextInRound(members, id, (key) => doneOf(key) + (key === me.key ? 1 : 0));
         // Group finished: the day's next exercise, as if this one had been the last of the group
-        const onward = step.groupDone ? nextAfter(g.rows[g.rows.length - 1], g.rows)?.id : undefined;
+        const tail = [...g.rows].reverse().find((r) => seq.some((x) => x.id === r)) ?? g.rows[0];
+        const onward = step.groupDone ? nextAfter(tail, g.rows)?.id : undefined;
         const target = step.next ?? onward ?? id;
         const rounds = Math.max(...members.map((m) => m.sets));
         return {
@@ -392,8 +408,75 @@ export function DayBlocks({
       superset: flowFor(id),
       onSuperset: can ? () => setGrouping(id) : undefined,
       onLeave: g && can ? () => saveGroup(id, [id]) : undefined,
+      extraRows: extras[id] ?? 0,
+      onExtraRows: (n: number) => setExtras((cur) => ({ ...cur, [id]: n })),
     };
   };
+
+  const planRow = (bi: number, ii: number) => {
+    const b = day.blocks[bi];
+    const line = b.items[ii];
+    const id = `${bi}-${ii}`;
+    const sw = b.swaps?.[ii];
+    const from = sw ? info(sw.from) : undefined;
+    const canSwap = !!swapApi && !!parseLine(line) && !locked;
+    return (
+      <ExerciseRow
+        key={id}
+        anchorId={`ex-${day.date}-${id}`}
+        line={line}
+        logDate={logDate}
+        planDate={day.date}
+        light={!!b.light || !!b.foldedFrom}
+        dayTitle={title}
+        open={isOpen(id)}
+        onToggle={() => toggle(id)}
+        locked={locked}
+        session={live ? sDate : null}
+        onComplete={() => advanceFrom(id)}
+        swap={sw}
+        onSwap={canSwap ? () => setSwapping({ bi, ii }) : undefined}
+        onPutBack={sw && swapApi && !locked ? () => swapApi.swap(b.planDate ?? day.date, sw.from, null, `${from?.name ?? nameOf(sw.from)} is back.`) : undefined}
+        {...(parseLine(line) ? groupProps(id) : {})}
+        goto={gotoFor(id)}
+        finishesDay={lastSet}
+      />
+    );
+  };
+  const addedRow = (key: string) => {
+    const id = `add-${key}`;
+    const a = addedExercise(key);
+    const hasSets = sets.some((s) => planDayOf(s) === day.date && s.exercise_key === key);
+    return (
+      <ExerciseRow
+        key={id}
+        anchorId={`ex-${day.date}-${id}`}
+        line={a.exercise.name}
+        added={a}
+        logDate={logDate}
+        planDate={day.date}
+        light={false}
+        dayTitle={title}
+        open={isOpen(id)}
+        onToggle={() => toggle(id)}
+        locked={locked}
+        session={live ? sDate : null}
+        onComplete={() => advanceFrom(id)}
+        {...groupProps(id)}
+        goto={gotoFor(id)}
+        finishesDay={lastSet}
+        onRemoveAdded={!hasSets && !locked ? () => savePicked(picked.filter((k) => k !== key)) : undefined}
+      />
+    );
+  };
+  /** One row by its id, wherever it's shown: a superset's rows are drawn together at its first one */
+  const renderRow = (id: string) => {
+    if (id.startsWith("add-")) return addedRow(id.slice(4));
+    const [bi, ii] = id.split("-").map(Number);
+    return planRow(bi, ii);
+  };
+  // Added exercises not drawn up in the workout as part of a superset
+  const addedShown = added.flatMap((k) => rowsAt(`add-${k}`));
 
   if (day.skipped)
     return (
@@ -423,38 +506,7 @@ export function DayBlocks({
               {b.title} <Chip kind={b.kind} />
             </div>
             <ul className="flex flex-col divide-y divide-line">
-              {b.items.map((line, ii) => {
-                const id = `${bi}-${ii}`;
-                const sw = b.swaps?.[ii];
-                const from = sw ? info(sw.from) : undefined;
-                const canSwap = !!swapApi && !!parseLine(line) && !locked;
-                return (
-                  <ExerciseRow
-                      key={id}
-                      anchorId={`ex-${day.date}-${id}`}
-                      line={line}
-                      logDate={logDate}
-                      planDate={day.date}
-                      light={!!b.light || !!b.foldedFrom}
-                      dayTitle={title}
-                      open={isOpen(id)}
-                      onToggle={() => toggle(id)}
-                      locked={locked}
-                      session={live ? sDate : null}
-                      onComplete={() => advanceFrom(id)}
-                      swap={sw}
-                      onSwap={canSwap ? () => setSwapping({ bi, ii }) : undefined}
-                      onPutBack={
-                        sw && swapApi && !locked
-                          ? () => swapApi.swap(b.planDate ?? day.date, sw.from, null, `${from?.name ?? nameOf(sw.from)} is back.`)
-                          : undefined
-                      }
-                      {...(parseLine(line) ? groupProps(id) : {})}
-                      goto={gotoFor(id)}
-                      finishesDay={lastSet}
-                    />
-                );
-              })}
+              {b.items.flatMap((_, ii) => rowsAt(`${bi}-${ii}`).map(renderRow))}
             </ul>
             {b.note && <p className="text-xs text-muted">{b.note}</p>}
           </div>
@@ -464,39 +516,12 @@ export function DayBlocks({
       )}
       {logDate && (added.length > 0 || canAddEx) && (
         <div className="flex flex-col">
-          {added.length > 0 && (
+          {addedShown.length > 0 && (
             <>
               <div className="flex flex-wrap items-center gap-1.5 font-semibold">
                 Added <span className="text-xs font-normal text-muted">extra work</span>
               </div>
-              <ul className="flex flex-col divide-y divide-line">
-                {added.map((key) => {
-                  const id = `add-${key}`;
-                  const a = addedExercise(key);
-                  const hasSets = sets.some((s) => planDayOf(s) === day.date && s.exercise_key === key);
-                  return (
-                    <ExerciseRow
-                      key={id}
-                      anchorId={`ex-${day.date}-${id}`}
-                      line={a.exercise.name}
-                      added={a}
-                      logDate={logDate}
-                      planDate={day.date}
-                      light={false}
-                      dayTitle={title}
-                      open={isOpen(id)}
-                      onToggle={() => toggle(id)}
-                      locked={locked}
-                      session={live ? sDate : null}
-                      onComplete={() => advanceFrom(id)}
-                      {...groupProps(id)}
-                      goto={gotoFor(id)}
-                      finishesDay={lastSet}
-                      onRemoveAdded={!hasSets && !locked ? () => savePicked(picked.filter((k) => k !== key)) : undefined}
-                    />
-                  );
-                })}
-              </ul>
+              <ul className="flex flex-col divide-y divide-line">{addedShown.map(renderRow)}</ul>
             </>
           )}
           {canAddEx && (
@@ -550,6 +575,11 @@ export function DayBlocks({
             setGrouping(null);
             setPreset(null);
             saveGroup(row, chosen);
+            // Its rows are drawn together now, maybe somewhere else on the page: open it there and follow it
+            if (chosen.length >= 2 && logDate) {
+              setOpenId(row);
+              scrollToRow(`ex-${day.date}-${row}`);
+            }
           }}
         />
       )}

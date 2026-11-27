@@ -87,13 +87,13 @@ export function ClassSheet({ date, today, onClose }: { date: ISODate; today: ISO
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center overscroll-contain bg-black/60 sm:items-center sm:p-4" onClick={onClose} role="presentation">
+    <div className="fixed inset-0 z-50 sheet-overlay flex items-end justify-center overscroll-contain bg-black/60 sm:items-center sm:p-4" onClick={onClose} role="presentation">
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Log a class"
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[85dvh] w-full max-w-[520px] flex-col gap-3.5 overflow-y-auto rounded-t-2xl border border-line bg-surface p-4 pb-[max(16px,env(safe-area-inset-bottom,0px))] sm:rounded-2xl"
+        className="sheet-max flex w-full max-w-[520px] flex-col gap-3.5 overflow-y-auto rounded-t-2xl border border-line bg-surface p-4 pb-[max(16px,env(safe-area-inset-bottom,0px))] sm:rounded-2xl"
       >
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">

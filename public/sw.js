@@ -14,8 +14,8 @@ const STATIC = "wf-static-v1";
 const FONTS = "wf-fonts-v1";
 const KEEP = [SHELL, STATIC, FONTS];
 const OFFLINE = "/offline";
-/** How long a page may hang on bad signal before the saved copy opens */
-const NAV_TIMEOUT_MS = 10000;
+/** How long a page may hang on bad signal before the saved copy opens: nothing can be drawn while it waits */
+const NAV_TIMEOUT_MS = 4000;
 const MAX_STATIC = 400;
 
 // Push notifications live in their own file (written separately); fine if it isn't there yet
@@ -52,7 +52,11 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     (async () => {
       const names = await caches.keys();
-      await Promise.all(names.filter((n) => n.startsWith("wf-") && !KEEP.includes(n)).map((n) => caches.delete(n)));
+      // If this build's offline page didn't download (installed on bad signal), an older build's copy is the
+      // only one there is: keep it until this one is cached
+      const fresh = await caches.open(SHELL).then((c) => c.match(OFFLINE));
+      const keep = (n) => KEEP.includes(n) || (!fresh && n.startsWith("wf-shell-"));
+      await Promise.all(names.filter((n) => n.startsWith("wf-") && !keep(n)).map((n) => caches.delete(n)));
       await self.clients.claim();
     })(),
   );
@@ -83,17 +87,38 @@ async function offlinePage() {
     // Not cached yet (e.g. the install download failed): any older version's copy will do
     hit = await caches.match(OFFLINE);
   }
-  return hit || new Response("<h1>No connection</h1><p>Try again when you have signal.</p>", { status: 503, headers: { "Content-Type": "text/html" } });
+  return hit || new Response(NO_NETWORK, { status: 503, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
 }
 
+/** The last resort, when no offline page was ever saved on this phone: needs nothing but itself */
+const NO_NETWORK = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="light dark"><title>WorkoutFlex</title><style>
+html,body{margin:0;background:#eef1f4;color:#16202b}
+body{font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;padding:max(32px,env(safe-area-inset-top,0px)) 20px 32px}
+main{max-width:480px;margin:0 auto;background:#fff;border:1px solid #d3dae3;border-radius:10px;padding:16px}
+h1{font-size:1.5rem;line-height:1.2;margin:0 0 8px}p{margin:0 0 16px;color:#5a6878}
+button{min-height:44px;padding:0 18px;border:0;border-radius:8px;background:#f2541b;color:#fff;font:inherit;font-weight:700}
+button:disabled{opacity:.6}
+@media (prefers-color-scheme:dark){html,body{background:#0d1319;color:#e7ecf1}main{background:#151e27;border-color:#283543}p{color:#93a2b1}button{background:#ff6528;color:#140802}}
+</style></head><body><main><h1>No network connection</h1><p>WorkoutFlex can't reach the server. Try again when you have signal.</p><button type="button" onclick="this.disabled=true;this.textContent='Trying…';location.replace('/')">Try again</button></main></body></html>`;
+
 async function navigate(event) {
+  // The phone knows it has no connection: don't wait for a request that can't answer
+  if (self.navigator && self.navigator.onLine === false) return offlinePage();
   const timeout = new Promise((resolve) => setTimeout(() => resolve(null), NAV_TIMEOUT_MS));
   try {
     const res = await Promise.race([fetch(event.request), timeout]);
     // Vercel's own "server down" pages; the app's own errors render its error screen instead
     if (res && ![502, 503, 504].includes(res.status)) {
       // Keep the offline page fresh with this build when there's signal anyway
-      if (!(await caches.open(SHELL).then((c) => c.match(OFFLINE)))) event.waitUntil(cacheShell().catch(() => {}));
+      if (!(await caches.open(SHELL).then((c) => c.match(OFFLINE)))) {
+        event.waitUntil(
+          cacheShell()
+            // Now that this build's copy is saved, older builds' can go
+            .then(() => caches.keys())
+            .then((names) => Promise.all(names.filter((n) => n.startsWith("wf-shell-") && n !== SHELL).map((n) => caches.delete(n))))
+            .catch(() => {}),
+        );
+      }
       return res;
     }
   } catch (e) {}

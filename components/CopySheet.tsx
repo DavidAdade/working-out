@@ -205,14 +205,14 @@ export function CopySheet({ day, today, logged, onClose, makeUp = false }: { day
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center overscroll-contain bg-black/60 sm:items-center sm:p-4" onClick={onClose} role="presentation">
+    <div className="fixed inset-0 z-50 sheet-overlay flex items-end justify-center overscroll-contain bg-black/60 sm:items-center sm:p-4" onClick={onClose} role="presentation">
       <div
         key={picked?.source ?? "list"}
         role="dialog"
         aria-modal="true"
         aria-label={adding ? `Add a workout on ${dowName(day.date)}` : `Swap ${title} for another day`}
         onClick={(e) => e.stopPropagation()}
-        className={`flex max-h-[85dvh] w-full max-w-[520px] flex-col gap-3 overflow-y-auto rounded-t-2xl border border-line bg-surface p-4 sm:rounded-2xl ${picked ? "pb-0" : "pb-[max(16px,env(safe-area-inset-bottom,0px))]"}`}
+        className={`sheet-max flex w-full max-w-[520px] flex-col gap-3 overflow-y-auto rounded-t-2xl border border-line bg-surface p-4 sm:rounded-2xl ${picked ? "pb-0" : "pb-[max(16px,env(safe-area-inset-bottom,0px))]"}`}
       >
         {picked ? (
           <Preview candidate={picked} adding={adding} makeUp={missed.includes(picked)} orig={orig} weeks={weeks} planDate={planDate} closeRef={closeRef} onBack={() => setPicked(null)} onUse={() => confirm(picked)} />
