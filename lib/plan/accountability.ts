@@ -20,6 +20,10 @@
 // been had the day been done on time; only what's left over is extra.
 // On a run day, the runs the plan's run needs go to it; a run beyond that is extra, and so is going well past
 // the planned distance or time (RUN_OVER_MIN).
+// A class (yoga, spin...) logged on a planned day stands in for whatever of that day's workout wasn't done: its
+// units by time and effort (classU), up to what the day still asked for, so never more than doing the plan. Only
+// what's left over is extra, and a class on a day whose plan was done is extra as before. The same on a skipped
+// day, against its half weight. Never for a test, the time trial or the race, or in NO_EXTRA weeks (canStandIn).
 
 import { addDays, daysBetween, dowName, mondayOf, todayIn, type ISODate } from "./dates.ts";
 import { adaptPlan } from "./adapt.ts";
@@ -144,6 +148,7 @@ export type FeedKind =
   | "skipped"
   | "skipped_late"
   | "done_other_day"
+  | "stood_in"
   | "sets_short"
   | "set_extra"
   | "exercise_extra"
@@ -254,6 +259,29 @@ export function classU(l: { duration_sec: number | null; rpe?: number | null }):
 
 /** Weeks where the plan wants less: no extra work scores */
 const NO_EXTRA: Phase[] = ["tt", "taper", "race"];
+/**
+ * Can a class stand in for this day's workout? Never for a test, the time trial or the race, in the weeks where
+ * the plan wants less (NO_EXTRA), or on a workout added on a rest day (that one is extra work itself).
+ */
+export const canStandIn = (week: Pick<Week, "phase"> | null | undefined, day: Pick<Day, "blocks" | "fixed" | "added">): boolean =>
+  !!week && !NO_EXTRA.includes(week.phase) && !day.fixed && !day.added && day.blocks.length > 0 && !day.blocks.some((b) => b.kind === "test");
+
+/**
+ * The planned days a class was logged on and can stand in for (canStandIn), with their classes: "Did 2 classes
+ * instead". Skipped days are left out. Whether the day's own workout was logged as well is the caller's to check.
+ */
+export function standInDays<L extends { date: ISODate; kind: string }>(weeks: Week[], logs: L[]): Map<ISODate, L[]> {
+  const out = new Map<ISODate, L[]>();
+  const classes = logs.filter((l) => l.kind === "class");
+  if (!classes.length) return out;
+  const at = new Map(weeks.flatMap((w) => w.days.map((d) => [d.date, { w, d }] as const)));
+  for (const l of classes) {
+    const hit = at.get(l.date);
+    if (hit && !hit.d.skipped && canStandIn(hit.w, hit.d)) push(out, l.date, l);
+  }
+  return out;
+}
+
 /** Weeks that protect an injury: extra lifting, classes and walks score, extra running doesn't */
 const NO_EXTRA_RUNS: Phase[] = ["recovery", "return"];
 const NO_EXTRA_NAME: Partial<Record<Phase, string>> = { recovery: "Recovery weeks", return: "Return weeks", tt: "Time trial week", taper: "Taper weeks", race: "Race week" };
@@ -323,6 +351,11 @@ interface Tally {
   madeUpOn?: ISODate;
   /** A rest day: the missed day made up here */
   makesUp?: ISODate;
+  /** Units of the day's plan that classes logged on it stood in for, and those classes */
+  standU: number;
+  standLogs: AcctLog[];
+  /** A class that covered the rest of the day with some to spare: the units left over, which are extra */
+  leftU: Map<AcctLog, number>;
 }
 
 /** Planned minutes or km, and the credit for what was logged. */
@@ -366,8 +399,11 @@ const blockUnits = (b: Block, name: (k: string) => string) =>
 /** A day counts as missed while less than this share of its work is logged */
 export const MAKEUP_MAX = 0.3;
 
-/** The share (0–1) of a day's workout that is logged on the day itself, in the Score's units */
-export function doneShare(day: Pick<Day, "date" | "blocks">, sets: AcctSet[], logs: AcctLog[]): number {
+/**
+ * The share (0–1) of a day's workout that is logged on the day itself, in the Score's units. With `standIn`
+ * (see canStandIn), classes logged that day count toward what's left of it, as they do in the Score.
+ */
+export function doneShare(day: Pick<Day, "date" | "blocks">, sets: AcctSet[], logs: AcctLog[], standIn = false): number {
   const n = new Map<string, number>();
   for (const s of sets) if (counts(s) && planDay(s) === day.date) n.set(s.exercise_key, (n.get(s.exercise_key) ?? 0) + 1);
   const dayLogs = logs.filter((l) => l.date === day.date && l.kind !== "check" && l.kind !== "class");
@@ -386,12 +422,14 @@ export function doneShare(day: Pick<Day, "date" | "blocks">, sets: AcctSet[], lo
     u += WALK_U;
     if (active) c += WALK_U;
   }
+  if (standIn && c < u) c += Math.min(u - c, logs.reduce((t, l) => t + (l.kind === "class" && l.date === day.date ? classU(l) : 0), 0));
   return u > 0 ? c / u : 1;
 }
 
 /** The missed workouts a rest day `date` can make up, newest first (see MAKEUP_DAYS, MAKEUP_MAX) */
 export function missedDays(weeks: Week[], date: ISODate, sets: AcctSet[], logs: AcctLog[]): Day[] {
-  return makeUpCandidates(weeks, date).filter((d) => doneShare(d, sets, logs) < MAKEUP_MAX);
+  // A day that classes stood in for isn't missed
+  return makeUpCandidates(weeks, date).filter((d) => doneShare(d, sets, logs, canStandIn(weeks.find((w) => w.days.includes(d)), d)) < MAKEUP_MAX);
 }
 
 /** Credits each line with the sets logged for it (or for the exercise it was swapped from), taking them out of `daySets` */
@@ -463,7 +501,8 @@ export function accountability(input: AccountabilityInput): Accountability {
     setsByDay.set(planDay(s), m);
   }
   const logsByDay = new Map<ISODate, AcctLog[]>();
-  // Classes (yoga, spin...) are always extra work: they never make a planned day active or stand in for a run
+  // Classes (yoga, spin...) never make a planned day active or take a run's place in pass 2: they stand in for
+  // what the day's plan still asks for in pass 3 (standIn), and are extra work otherwise
   const classesByDay = new Map<ISODate, AcctLog[]>();
   for (const l of logs) if (l.kind === "class") push(classesByDay, l.date, l);
   for (const l of logs) if (l.kind !== "check" && l.kind !== "class") push(logsByDay, l.date, l);
@@ -529,6 +568,9 @@ export function accountability(input: AccountabilityInput): Accountability {
       extraU: 0,
       copyF: hit?.day.copy && !hit.day.copy.fit.match ? hit.day.copy.fit.credit : 1,
       copyFrom: hit?.day.copy ? `${weekAt.get(mondayOf(hit.day.copy.from))?.label ?? ""} ${dowName(hit.day.copy.from)}`.trim() : undefined,
+      standU: 0,
+      standLogs: [],
+      leftU: new Map(),
     };
     tallies.push(t);
     const daySets = new Map(setsByDay.get(date) ?? []);
@@ -646,6 +688,24 @@ export function accountability(input: AccountabilityInput): Accountability {
     }
   }
 
+  /**
+   * Classes logged on the day stand in for the `need` units its plan still asks for. A class used up whole is no
+   * longer extra work; one with units to spare keeps only those as extra.
+   */
+  const standIn = (t: Tally, need: number): number => {
+    if (need <= 1e-9 || !t.day || !canStandIn(t.week, t.day)) return 0;
+    for (const l of classesByDay.get(t.date) ?? []) {
+      const u = classU(l);
+      const take = Math.min(u, need - t.standU);
+      if (take <= 1e-9) break;
+      t.standU += take;
+      t.standLogs.push(l);
+      if (take >= u - 1e-9) t.extraLogs = t.extraLogs.filter((x) => x !== l);
+      else t.leftU.set(l, u - take);
+    }
+    return t.standU;
+  };
+
   /* pass 3: units, credit and what counts */
   for (const t of tallies) {
     const liftU = t.lines.reduce((s, l) => s + l.u, 0);
@@ -657,22 +717,25 @@ export function accountability(input: AccountabilityInput): Accountability {
       const d = t.day!;
       t.fullU = 0.5 * d.blocks.filter((b) => !(b.carry && foldedAway(t.week!, d, b))).reduce((s, b) => s + blockUnits(b, name), 0);
       t.u = t.fullU;
-      t.c = 0;
+      // A class done instead gets the day its credit back, up to the half it counts for
+      t.c = standIn(t, t.fullU);
       t.counted = t.date < today;
       const made = skipMade.get(t.date);
       if (made && made > t.date) t.skipNote = "late";
     } else if (t.state === "planned") {
       t.fullU = liftU + runU + t.walkU;
-      const raw = liftC + runC + t.walkC;
+      const own = liftC + runC + t.walkC;
+      const raw = own + standIn(t, t.fullU - own);
       const c = raw * t.copyF;
-      const logged = t.active || c > 0;
-      // Today's own workout, or yesterday's being made up today: only what's done so far counts
-      if (t.date === today || (t.date === yesterday && t.madeUpOn === today)) {
+      // Yesterday with nothing toward its workout is in grace for the whole of today, whatever else was logged on
+      // it: saving late (extra work on it, say) never lowers the Score there and then
+      if (t.date === yesterday && !(c > 0) && t.madeUpOn !== today) {
+        t.grace = true;
+      } else if (t.date === today || t.date === yesterday) {
+        // Today's own workout, or yesterday's still being logged or made up: only what's done so far counts
         t.u = raw;
         t.c = c;
         t.counted = c > 0;
-      } else if (!logged && t.date === yesterday) {
-        t.grace = true;
       } else {
         t.u = t.fullU;
         t.c = c;
@@ -723,7 +786,7 @@ export function accountability(input: AccountabilityInput): Accountability {
     let ran = 0;
     for (const e of t.extraSets.values()) if (!e.light) x += e.n;
     for (const l of t.extraLogs) if (isRunLog(l)) ran += unplannedU(l);
-    else x += unplannedU(l);
+    else x += t.leftU.get(l) ?? unplannedU(l);
     for (const r of t.runs) ran += r.over?.u ?? 0;
     const why = whyNoExtra(t);
     const noRuns = whyNoRuns(t);
@@ -848,7 +911,7 @@ export function accountability(input: AccountabilityInput): Accountability {
     }
   }
   const order: Record<FeedKind, number> = {
-    done: 0, partial: 0, missed: 0, grace: 0, skipped: 0, skipped_late: 0, done_other_day: 1, moved: 1, run_short: 2, sets_short: 3, swapped: 4, copied: 1,
+    done: 0, partial: 0, missed: 0, grace: 0, skipped: 0, skipped_late: 0, done_other_day: 1, stood_in: 1, moved: 1, run_short: 2, sets_short: 3, swapped: 4, copied: 1,
     weight_up: 5, weight_same: 5, weight_down: 5, set_extra: 6, exercise_extra: 6, extra_workout: 6, ended_early: 7, set_deleted: 8, log_deleted: 8,
   };
   feed.sort((x, y) => (x.date !== y.date ? (x.date < y.date ? 1 : -1) : order[x.kind] - order[y.kind]));
@@ -913,9 +976,13 @@ function feedFor(t: Tally, noExtra: string | null, noRun: string | null, part: s
   const out: FeedItem[] = [];
   const title = t.day ? dayTitle(t.day) : "Rest day";
   const id = (k: string, x = "") => `${k}|${t.date}|${x}`;
+  // Classes that took the place of the day's workout, or of what was left of it
+  const stood = t.standU > 0;
+  const classes = t.standLogs.length > 2 ? `${t.standLogs.length} classes` : t.standLogs.map((l) => `${l.title || "Class"}${l.duration_sec ? ` ${Math.round(l.duration_sec / 60)} min` : ""}`).join(" + ");
   if (t.state === "skipped") {
     const late = t.skipNote === "late";
     out.push({ id: id("skip"), kind: late ? "skipped_late" : "skipped", date: t.date, tone: "neutral", title: `Skipped: ${title}`, detail: late ? "Skipped after the day" : "Skipping counts half: better than a miss", delta: "half credit" });
+    if (stood) out.push({ id: id("standin"), kind: "stood_in", date: t.date, tone: "good", title: `${classes} instead`, detail: "Counts for the skipped workout, not as extra work", delta: t.c >= t.u - 1e-9 ? "credit back" : `${Math.round((100 * t.c) / t.u)}% back` });
   } else if (t.state === "planned") {
     const liftU = t.lines.reduce((s, l) => s + l.u, 0);
     const liftC = t.lines.reduce((s, l) => s + l.c, 0);
@@ -923,10 +990,12 @@ function feedFor(t: Tally, noExtra: string | null, noRun: string | null, part: s
     const want = t.fullU * t.copyF;
     if (t.grace) out.push({ id: id("grace"), kind: "grace", date: t.date, tone: "neutral", title: `${title}: not logged yet`, detail: "Log it today and it counts in full", delta: "not counted yet" });
     else if (t.date === today) {
-      if (t.c > 0) out.push({ id: id("today"), kind: t.c >= want - 1e-9 ? "done" : "partial", date: t.date, tone: "good", title: `${title}: in progress`, delta: liftU ? `${liftC}/${liftU} sets` : "counted" });
+      if (t.c > 0) out.push({ id: id("today"), kind: t.c >= want - 1e-9 ? "done" : "partial", date: t.date, tone: "good", title: `${title}: in progress`, delta: liftU && !stood ? `${liftC}/${liftU} sets` : "counted" });
     } else if (t.c <= 0) out.push({ id: id("miss"), kind: "missed", date: t.date, tone: "bad", title: `Missed: ${title}`, delta: "missed" });
-    else if (t.c >= want - 1e-9) out.push({ id: id("done"), kind: "done", date: t.date, tone: "good", title: liftU ? `${title}: all ${liftU} sets` : title, detail: t.eased ? "Eased by the plan: counts as kept" : undefined, delta: "full credit" });
-    else out.push({ id: id("part"), kind: "partial", date: t.date, tone: "neutral", title: liftU && liftC < liftU ? `${title}: ${liftC} of ${liftU} sets` : `${title}: part done`, delta: liftU && liftC < liftU ? `${liftC}/${liftU} sets` : `${Math.round((100 * t.c) / t.fullU)}%` });
+    else if (t.c >= want - 1e-9) out.push({ id: id("done"), kind: "done", date: t.date, tone: "good", title: liftU && !stood ? `${title}: all ${liftU} sets` : title, detail: t.eased ? "Eased by the plan: counts as kept" : undefined, delta: "full credit" });
+    else out.push({ id: id("part"), kind: "partial", date: t.date, tone: "neutral", title: liftU && liftC < liftU && !stood ? `${title}: ${liftC} of ${liftU} sets` : `${title}: part done`, delta: liftU && liftC < liftU && !stood ? `${liftC}/${liftU} sets` : `${Math.round((100 * t.c) / t.fullU)}%` });
+    // Today's total can still change (the workout may yet be done, which makes the class extra): no share shown
+    if (stood && !t.grace) out.push({ id: id("standin"), kind: "stood_in", date: t.date, tone: "good", title: `${classes} instead`, detail: "Counts as this day's workout, not as extra work", delta: t.date === today ? "counted" : t.c >= want - 1e-9 ? "full credit" : `${Math.round((100 * t.standU) / t.fullU)}% of the day` });
 
     if (t.day?.movedFrom && t.date <= today) out.push({ id: id("moved"), kind: "moved", date: t.date, tone: "neutral", title: `Moved from ${dowName(t.day.movedFrom)}`, delta: "no change" });
     if (t.madeUpOn) out.push({ id: id("makeup"), kind: "done_other_day", date: t.date, tone: "good", title: `Made up on ${dowName(t.madeUpOn)}`, detail: "Counts as this day's workout, not as extra work", delta: "credit back" });
@@ -935,7 +1004,8 @@ function feedFor(t: Tally, noExtra: string | null, noRun: string | null, part: s
       if (r.over) out.push({ id: id("over", r.block.title), kind: "extra_workout", date: t.date, tone: noRun ? "neutral" : "good", title: `${r.block.title}: ${r.over.text}`, detail: noRun ?? part ?? "Further than planned", delta: noRun ? "not counted" : "counts extra" });
       if (r.c > 0 && r.c < r.u && r.short) out.push({ id: id("short", r.block.title), kind: "run_short", date: t.date, tone: "neutral", title: `${r.block.title}: ${r.short}`, delta: `${Math.round((100 * r.c) / r.u)}%` });
     }
-    if (!t.grace && t.c > 0)
+    // The sets a class stood in for aren't listed as short
+    if (!t.grace && t.c > 0 && !stood)
       for (const l of t.lines)
         if (l.key && l.c < l.u) out.push({ id: id("short", l.key), kind: "sets_short", date: t.date, tone: "neutral", key: l.key, title: `${l.name}: ${l.c} of ${l.u} sets`, delta: `${l.c}/${l.u} sets` });
     const copy = t.day?.copy;
@@ -971,7 +1041,7 @@ function feedFor(t: Tally, noExtra: string | null, noRun: string | null, part: s
       date: t.date,
       tone: no ? "neutral" : "good",
       title: l.kind === "class" || l.kind === "strength" ? `${l.title || (l.kind === "class" ? "Class" : "Strength session")}${min ? ` ${min} min` : ""}` : `Extra ${l.kind === "walk" ? "walk" : "run"}${l.km ? ` ${fmtNum(l.km)} km` : min ? ` ${min} min` : ""}`,
-      detail: no ?? part ?? undefined,
+      detail: no ?? part ?? (t.leftU.has(l) ? "More than the day's workout asked for: the rest is extra" : undefined),
       delta: no ? "not counted" : "counts extra",
     });
   }

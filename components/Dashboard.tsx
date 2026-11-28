@@ -3,8 +3,8 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useOptimistic, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { weekForDate, PHASE_NAMES, type Move, type PlanSettings, type Week } from "@/lib/plan/generate.ts";
-import { addDays, daysBetween, fmtShort, safeTimeZone, todayIn } from "@/lib/plan/dates.ts";
+import { weekForDate, PHASE_NAMES, type Day, type Move, type PlanSettings, type Week } from "@/lib/plan/generate.ts";
+import { addDays, daysBetween, dowName, fmtShort, safeTimeZone, todayIn } from "@/lib/plan/dates.ts";
 import { duration, pace, parseDuration, predict } from "@/lib/plan/format.ts";
 import { goalPace } from "@/lib/plan/paces.ts";
 import { planFor } from "@/lib/plan/adapt.ts";
@@ -252,12 +252,17 @@ function DashboardInner({ profile, settings, logs: serverLogs, skips, moves, swa
   const thisWeek = weekForDate(weeks, today);
   const goal = goalOf(settings);
 
+  const weeksRef = useRef(weeks);
+  weeksRef.current = weeks;
+
   const onSkip = (date: string, skip: boolean) =>
     startTransition(async () => {
       applySkip({ date, skip });
       try {
         const r = await toggleSkip(date, skip);
         if (!r.ok) notify({ text: r.error, tone: "error" });
+        // One tap puts it back, wherever the skip was made from
+        else if (skip) notify({ text: `Skipped ${date === today ? "today" : dowName(date)}'s workout.`, action: { label: "Undo", run: () => onSkip(date, false) } });
       } catch {
         notify({ text: "No connection. That day wasn't changed.", tone: "error" });
       }
@@ -271,7 +276,21 @@ function DashboardInner({ profile, settings, logs: serverLogs, skips, moves, swa
       try {
         const r = await setWeekMoves(week, list);
         if (!r.ok) notify({ text: r.error, tone: "error" });
-        else if (note) notify({ text: note, tone: "good", action: { label: "Undo", run: () => onMoves(week, before, "Move undone.") } });
+        else if (note)
+          notify({
+            text: note,
+            tone: "good",
+            action: {
+              label: "Undo",
+              run: () => {
+                // A skip is saved by date: taking the move back from under a day skipped since would leave the skip
+                // behind, on a date with no workout to restore
+                const dest = (d: Day) => before.find((m) => m.from === (d.movedFrom ?? d.date))?.to ?? d.movedFrom ?? d.date;
+                if (weekForDate(weeksRef.current, week)?.days.some((d) => d.skipped && dest(d) !== d.date)) notify({ text: "Restore the skipped day first, then undo the move.", tone: "error" });
+                else onMoves(week, before, "Move undone.");
+              },
+            },
+          });
       } catch {
         notify({ text: "No connection. That day wasn't moved.", tone: "error" });
       }

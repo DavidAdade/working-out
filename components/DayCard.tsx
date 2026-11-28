@@ -7,6 +7,7 @@ import type { BlockKind } from "@/lib/plan/templates.ts";
 import { Chip, DayBlocks } from "./DayView";
 import { useDates } from "./DateLabels";
 import { CopiedLine, CopySheet, copyable, restDay, useCopy } from "./CopySheet";
+import type { LogRow } from "@/lib/types";
 import { useDayTitle, useUnits } from "./Units";
 
 /** Saves a week's moves; `note` is shown once it's saved, with an Undo */
@@ -42,6 +43,7 @@ export default function DayCard({
   onSkip,
   onMoves,
   todayAbove = false,
+  classes,
 }: {
   week: Week;
   day: Day;
@@ -49,6 +51,8 @@ export default function DayCard({
   logged: Set<ISODate>;
   onSkip: (date: ISODate, skip: boolean) => void;
   onMoves: OnMoves;
+  /** A past day nothing else was logged on: the classes done in place of its workout */
+  classes?: LogRow[];
   /** On the Today tab, today's workout is already shown above, so this card just points to it */
   todayAbove?: boolean;
 }) {
@@ -89,6 +93,10 @@ export default function DayCard({
             <span className="font-bold text-good" aria-label="Done">
               ✓
             </span>
+          ) : classes?.length && !day.skipped ? (
+            <span className="whitespace-nowrap text-xs font-semibold text-good" aria-label={`Done: ${classes.length === 1 ? "a class" : `${classes.length} classes`} instead`}>
+              ✓ Class
+            </span>
           ) : day.skipped ? (
             <span className="text-xs font-semibold text-muted">Skipped</span>
           ) : isToday ? (
@@ -116,6 +124,12 @@ export default function DayCard({
             </div>
           )}
           <CopiedLine day={day} logged={logged} />
+          {!!classes?.length && !day.skipped && (
+            <p className="text-sm">
+              <span className="font-bold text-good">✓</span> Did {classes.map((l) => `${l.title ?? "a class"}${l.duration_sec ? ` ${Math.round(l.duration_sec / 60)} min` : ""}`).join(" + ")} instead.{" "}
+              <span className="text-muted">Counts for this day in your Score, up to what the workout asked for.</span>
+            </p>
+          )}
           {todayAbove && isToday ? (
             <p className="text-sm text-muted">Today&apos;s workout is above.</p>
           ) : (

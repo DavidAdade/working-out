@@ -50,6 +50,7 @@ const KIND_GLYPH: Record<FeedKind, string> = {
   skipped: GLYPHS.skipped,
   skipped_late: GLYPHS.skipped,
   done_other_day: GLYPHS.moved,
+  stood_in: GLYPHS.done,
   moved: GLYPHS.moved,
   run_short: GLYPHS.partial,
   sets_short: GLYPHS.partial,
@@ -306,6 +307,9 @@ function HowScored({ mode }: { mode: RunMode }) {
         </li>
         <li>
           <b className="text-ink">Skip beats miss.</b> A skipped day counts half; a missed one counts nothing. Yesterday isn&apos;t a miss until today is over.
+        </li>
+        <li>
+          <b className="text-ink">A class instead of the workout</b> counts for that day by its time and effort, up to what the workout asked for. On a day you also trained, or a day off, it&apos;s extra work. It never stands in for a test{mode === "program" ? ", the time trial or the race" : ""}.
         </li>
         <li>
           <b className="text-ink">Extra work: up to +8.</b> Extra sets, added exercises, classes{mode === "none" ? "" : ", extra runs"} and work on days off. Full value in weeks you&apos;re 80% or more done, less below that, none at 50% or under.

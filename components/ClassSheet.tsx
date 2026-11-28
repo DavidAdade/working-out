@@ -1,8 +1,9 @@
 "use client";
 
 // "Log a class": yoga, pilates, spin... done on any day, in about three taps. Saved as a `class` log through the
-// Dock outbox (works with no signal). A class is always extra work: it never counts toward a planned day, and adds
-// to the Score's extra work by time and effort (classU in lib/plan/accountability.ts).
+// Dock outbox (works with no signal). On a planned day whose workout wasn't done, the class stands in for it in the
+// Score, by time and effort up to what the workout asked for; anywhere else it's extra work (classU, canStandIn and
+// standInDays in lib/plan/accountability.ts). It never locks the day: the workout can still be done, moved or skipped.
 
 import { useEffect, useRef, useState } from "react";
 import type { ISODate } from "@/lib/plan/dates.ts";
@@ -81,7 +82,7 @@ export function ClassSheet({ date, today, onClose }: { date: ISODate; today: ISO
       try {
         localStorage.setItem(LAST_KEY, title);
       } catch {}
-      notify({ text: r === "sent" ? `${title} saved. Counts as extra work.` : `${title} saved on this phone. Syncs when you're back online.`, tone: "good" });
+      notify({ text: r === "sent" ? `${title} saved.` : `${title} saved on this phone. Syncs when you're back online.`, tone: "good" });
       onClose();
     } else setError(r.error);
   };
@@ -155,7 +156,7 @@ export function ClassSheet({ date, today, onClose }: { date: ISODate; today: ISO
           <input type="date" value={day} max={today} onChange={(e) => e.target.value && setDay(e.target.value)} className="input" />
         </label>
 
-        <p className="text-sm text-muted">Classes are extra work: they add to your Score in weeks that are on track, and never replace a planned workout.</p>
+        <p className="text-sm text-muted">Done instead of that day&apos;s workout, a class counts for it: by time and effort, up to what the workout asked for. On top of a workout or on a day off, it&apos;s extra work.</p>
         {error && (
           <p role="alert" className="text-sm text-bad">
             {error}
@@ -169,8 +170,8 @@ export function ClassSheet({ date, today, onClose }: { date: ISODate; today: ISO
   );
 }
 
-/** "✓ Yoga 45 min · extra" for each class logged on a day */
-export function ClassLines({ logs, date }: { logs: LogRow[]; date: ISODate }) {
+/** "✓ Yoga 45 min · extra" for each class logged on a day; `instead` when it stands in for the day's workout */
+export function ClassLines({ logs, date, instead = false }: { logs: LogRow[]; date: ISODate; instead?: boolean }) {
   const classes = logs.filter((l) => l.kind === "class" && l.date === date);
   if (!classes.length) return null;
   return (
@@ -178,7 +179,7 @@ export function ClassLines({ logs, date }: { logs: LogRow[]; date: ISODate }) {
       {classes.map((l) => (
         <li key={l.id}>
           <span className="font-bold text-good">✓</span> {l.title}
-          {l.duration_sec ? ` ${Math.round(l.duration_sec / 60)} min` : ""} <span className="text-muted">· extra{l.queued ? " · waiting to sync" : ""}</span>
+          {l.duration_sec ? ` ${Math.round(l.duration_sec / 60)} min` : ""} <span className="text-muted">· {instead ? "counts for this workout if you don't do it" : "extra"}{l.queued ? " · waiting to sync" : ""}</span>
         </li>
       ))}
     </ul>

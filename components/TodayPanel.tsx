@@ -6,6 +6,7 @@ import { addDays, daysBetween, dowName, fmtDay, fmtShort, mondayOf } from "@/lib
 import type { Warning } from "@/lib/plan/warnings.ts";
 import type { Fitness } from "@/lib/plan/paces.ts";
 import { onTrack, wins, STATUS_LABEL, type OnTrack } from "@/lib/plan/ontrack.ts";
+import { canStandIn, standInDays } from "@/lib/plan/accountability.ts";
 import { setGate, setStartDate, type LogInput } from "@/app/actions";
 import { useDock } from "./Dock";
 import { peekGoto, useGotoListener, type Goto } from "./RestTimer";
@@ -21,6 +22,7 @@ import { ClassLines, ClassSheet } from "./ClassSheet";
 import { useGoalsHidden } from "./GoalsHidden";
 import { CopiedLine, CopySheet, copyable, restDates, restDay, useCopy, useMissed } from "./CopySheet";
 import { useDayTitle, useUnits } from "./Units";
+import CatchUp from "./CatchUp";
 
 interface Props {
   profile: ProfileRow;
@@ -71,8 +73,10 @@ export default function TodayPanel({ profile, settings, weeks, logs, today, fitn
   const toMakeUp = useMissed(today);
   const [classing, setClassing] = useState(false);
   const canMove = !!week && !!day && !day.fixed && !logged.has(today) && moveTargets(week, today, today, logged).some((t) => t.moves);
+  // Planned days with a class logged on them: done another way, never "missed"
+  const stoodIn = useMemo(() => standInDays(weeks, logs), [weeks, logs]);
   // The most recent workout this week that wasn't done or skipped
-  const missed = week?.days.filter((d) => d.date < today && !d.skipped && !d.fixed && !d.added && d.blocks.length && !logged.has(d.date) && !makeUpDay(weeks, d)).at(-1);
+  const missed = week?.days.filter((d) => d.date < today && !d.skipped && !d.fixed && !d.added && d.blocks.length && !logged.has(d.date) && !stoodIn.has(d.date) && !makeUpDay(weeks, d)).at(-1);
   const catchMoves = week && missed && !logged.has(today) ? catchUp(week, missed.date, today) : null;
 
   const scoreShown = !!score;
@@ -82,7 +86,7 @@ export default function TodayPanel({ profile, settings, weeks, logs, today, fitn
         settings,
         weeks,
         logs,
-        activeDates: new Set([...logs.filter((l) => l.kind !== "check" && l.kind !== "class").map((l) => l.date), ...sets.map(planDayOf)]),
+        activeDates: new Set([...logs.filter((l) => l.kind !== "check" && l.kind !== "class").map((l) => l.date), ...sets.map(planDayOf), ...stoodIn.keys()]),
         painAreas: profile.pain_areas,
         warnings,
         gatesPassed,
@@ -91,7 +95,7 @@ export default function TodayPanel({ profile, settings, weeks, logs, today, fitn
         today,
         scoreShown,
       }),
-    [settings, weeks, logs, sets, profile.pain_areas, warnings, gatesPassed, fitness, today, scoreShown],
+    [settings, weeks, logs, sets, stoodIn, profile.pain_areas, warnings, gatesPassed, fitness, today, scoreShown],
   );
 
   return (
@@ -108,7 +112,10 @@ export default function TodayPanel({ profile, settings, weeks, logs, today, fitn
 
       {classing && <ClassSheet date={today} today={today} onClose={() => setClassing(false)} />}
 
-      {week && missed && catchMoves && <CatchUpCard week={week} missed={missed.date} day={day && !day.skipped ? day : undefined} moves={catchMoves} today={today} onMoves={onMoves} onSkip={onSkip} onLog={onLog} />}
+      {/* Workouts not logged since the app was last open are asked about first; otherwise this week's latest miss */}
+      <CatchUp userId={profile.id} weeks={weeks} logs={logs} today={today} logged={logged} from={score?.inputs.horizon} onLog={onLog} onSkip={onSkip} onMoves={onMoves}>
+        {week && missed && catchMoves && <CatchUpCard week={week} missed={missed.date} day={day && !day.skipped ? day : undefined} moves={catchMoves} today={today} onMoves={onMoves} onSkip={onSkip} onLog={onLog} />}
+      </CatchUp>
 
       {day && !day.skipped && day.blocks.length ? (
         <article className="card">
@@ -137,7 +144,7 @@ export default function TodayPanel({ profile, settings, weeks, logs, today, fitn
               }}
             />
           )}
-          <ClassLines logs={logs} date={today} />
+          <ClassLines logs={logs} date={today} instead={!logged.has(today) && canStandIn(week, day)} />
           <div className="flex flex-wrap items-center gap-2">
             {loggedToday && <span className="font-bold text-good">✓ Logged</span>}
             <button className="btn" onClick={() => onLog(today)}>

@@ -14,7 +14,7 @@ import { bestOn, compareSession, sessions, suggestWeight, type SetLike } from ".
 import { fitness5k, goalPace } from "./paces.ts";
 import { adaptPlan, planFor, planUntil, OPEN_WEEKS_AHEAD } from "./adapt.ts";
 import { applySwaps, itemKey, itemLine, rankForSwap, searchScore, swapTarget, swapsShown, targetLine } from "./swaps.ts";
-import { onTrack, wins } from "./ontrack.ts";
+import { consistency, onTrack, wins } from "./ontrack.ts";
 import { planToIcs } from "./ics.ts";
 import { addDays, daysBetween, dowName, mondayOf } from "./dates.ts";
 import { addedKeys, addedTarget, clampEnd, completion, dayExercises, elapsed, finishesDay, heldSeconds, holdPhases, isLocked, nextInRound, READY_SEC, sessionDate, sessionDateFor, sessionState, SWITCH_SEC, withReady, type WorkoutSession } from "./workout.ts";
@@ -23,8 +23,8 @@ import { ABS, LEGS, UPPER, plainTitle } from "./templates.ts";
 import { cleanOwnRuns, formatOwnRuns, LONG_KM, ownHard, ownWeeks, parseOwnRuns, type OwnRun } from "./ownruns.ts";
 import { bestsByWeek, fiveKEquivalent, mondaysBetween, paceNeeded, strengthIndex, strengthSeries } from "./stats.ts";
 import { countsForDay } from "../types.ts";
-import { accountability, classU, doneShare, missedDays, runCredit, type AcctLog, type AcctSet, type AccountabilityInput } from "./accountability.ts";
-import { cleanBlocks, snapshotOf } from "./snapshots.ts";
+import { accountability, canStandIn, classU, doneShare, missedDays, runCredit, standInDays, type AcctLog, type AcctSet, type AccountabilityInput } from "./accountability.ts";
+import { applySnapshots, cleanBlocks, snapshotOf } from "./snapshots.ts";
 import { cleanDays, DEFAULT_DAYS } from "./shape.ts";
 import { fmtDist, fromKm, paceFor, showIn, toKm } from "./format.ts";
 
@@ -1298,6 +1298,18 @@ test("accountability: yesterday gets a grace day, today only adds", () => {
   assert.ok(acct(weeks, addDays(today, 1), full).parts.a < 100, "two days ago unlogged counts");
   const part = logPlan(weeks, today, today);
   assert.equal(acct(weeks, today, { sets: [...full.sets, ...part.sets.slice(0, 4)], logs: [...full.logs, ...part.logs] }).score, 100, "part of today never lowers it");
+  // Logging on yesterday late never lowers the Score there and then: part of its workout counts as far as it goes,
+  // and extra work alone (a set of something the day didn't ask for) leaves it in grace
+  const late = logPlan(weeks, addDays(today, -1), addDays(today, -1));
+  assert.ok(late.sets.length + late.logs.length > 0);
+  const some = late.sets.length ? { sets: late.sets.slice(0, 1), logs: [] } : { sets: [], logs: late.logs.slice(0, 1) };
+  assert.equal(acct(weeks, today, { sets: [...full.sets, ...some.sets], logs: [...full.logs, ...some.logs] }).score, 100, "part of yesterday never lowers it");
+  if (full.sets.length) {
+    const other = { ...full.sets[0], date: addDays(today, -1), plan_date: null, exercise_key: "not-in-the-plan" };
+    const x = acct(weeks, today, { sets: [...full.sets, other], logs: full.logs });
+    assert.equal(x.score, 100, "extra work on yesterday never lowers it");
+    assert.equal(x.weeks[0].days[2].glyph, "grace");
+  }
 });
 
 test("accountability: runs get full credit from 90% of the plan", () => {
@@ -1964,7 +1976,7 @@ test("make-up: a missed day done on a rest day within 7 days gets its credit bac
 
 const yoga = (date: string, min = 45, rpe: number | null = null): AcctLog => ({ date, kind: "class", title: "Yoga", km: null, duration_sec: min * 60, pain: {}, rpe });
 
-test("classes: extra work by time and effort, never a planned day, every profile", () => {
+test("classes: extra work by time and effort on a day off, every profile", () => {
   assert.equal(classU({ duration_sec: 45 * 60, rpe: null }), 20);
   assert.equal(classU({ duration_sec: 90 * 60, rpe: 8 }), 24, "capped at 45 min, hard ×1.2");
   assert.ok(Math.abs(classU({ duration_sec: 30 * 60, rpe: 3 }) - 8) < 1e-9, "two thirds, easy ×0.6");
@@ -1984,12 +1996,11 @@ test("classes: extra work by time and effort, never a planned day, every profile
     const line = plus.feed.find((f) => f.kind === "extra_workout" && f.date === sat);
     assert.equal(line?.title, "Yoga 45 min");
     assert.equal(line?.delta, "counts extra");
-    // A class on a planned day doesn't do that day's workout
+    // A class on a planned day never locks it ("logged" is what stops a move or a swap): see the stand-in test below
     const tue = at(a, 1);
     const onlyClass = { sets: done.sets.filter((s) => s.date !== tue), logs: [...done.logs.filter((l) => l.date !== tue), yoga(tue)] };
     const r = acct(weeks, sun, onlyClass, { horizon: a.start });
-    assert.ok(r.feed.some((f) => f.kind === "missed" && f.date === tue), `${name}: Tuesday is still missed`);
-    // ...and doesn't stand in for the missed run on another day (runs can, classes can't)
+    // It stands in for its own day only: never for a missed run on another day (runs can, classes can't)
     assert.ok(!r.feed.some((f) => f.kind === "done_other_day"), name);
     // In a cutback week it's logged but not counted
     const cut = weeks.find((w) => w.cutback && w.phase === "build");
@@ -1999,6 +2010,146 @@ test("classes: extra work by time and effort, never a planned day, every profile
       const c = acct(weeks, at(cut, 6), merge(cdone, { sets: [], logs: [yoga(cs)] }), { horizon: cut.start });
       assert.equal(c.feed.find((f) => f.kind === "extra_workout" && f.date === cs)?.delta, "not counted", name);
     }
+  }
+});
+
+const without = (h: History, date: string): History => ({ sets: h.sets.filter((s) => s.date !== date && s.plan_date !== date), logs: h.logs.filter((l) => l.date !== date) });
+const glyphAt = (r: ReturnType<typeof accountability>, date: string) => r.weeks.flatMap((w) => w.days).find((c) => c.date === date)?.glyph;
+const hardClasses = (date: string, n = 4): AcctLog[] => Array.from({ length: n }, () => yoga(date, 60, 8));
+
+test("classes: one done in place of a planned day's workout stands in for it, never for more than the workout, every profile and plan shape", () => {
+  for (const [name, p] of Object.entries({ ...PROFILES, ...OPEN_PROFILES })) {
+    const weeks = generatePlan(p);
+    const a = p.runMode ? weeks[1] : weeks.filter((w) => w.phase === "build" && !w.cutback).at(-1)!;
+    const ok = (d: Week["days"][number]) => !d.fixed && !d.blocks.some((b) => b.kind === "test");
+    const d = a.days.find((x) => ok(x) && x.blocks.some((b) => b.kind === "legs")) ?? a.days.find(ok)!;
+    assert.ok(d && canStandIn(a, d), name);
+    // The Monday after, so the day is well behind (the bug: a class logged for a day that has passed)
+    const today = addDays(a.start, 7);
+    const from = addDays(a.start, -7);
+    const done = logPlan(weeks, from, addDays(today, -1));
+    const missed = without(done, d.date);
+    const plus = (h: History, logs: AcctLog[]): History => merge(h, { sets: [], logs });
+    const full = acct(weeks, today, done, { horizon: from });
+    const miss = acct(weeks, today, missed, { horizon: from });
+    assert.ok(miss.feed.some((f) => f.kind === "missed" && f.date === d.date), name);
+    assert.equal(glyphAt(miss, d.date), "missed", name);
+
+    // One 45-minute class: an easy run's worth toward the day, which is no longer missed
+    const one = acct(weeks, today, plus(missed, [yoga(d.date)]), { horizon: from });
+    assert.ok(!one.feed.some((f) => f.kind === "missed" && f.date === d.date), `${name}: not missed`);
+    assert.ok(["done", "partial", "moved", "eased"].includes(glyphAt(one, d.date)!), `${name}: ${glyphAt(one, d.date)}`);
+    const line = one.feed.find((f) => f.kind === "stood_in" && f.date === d.date);
+    assert.equal(line?.title, "Yoga 45 min instead", name);
+    assert.ok(one.parts.a > miss.parts.a && one.parts.a <= full.parts.a, `${name}: ${miss.parts.a} < ${one.parts.a} <= ${full.parts.a}`);
+    assert.ok(!one.feed.some((f) => f.kind === "sets_short" && f.date === d.date), `${name}: the sets it stood in for aren't listed as short`);
+
+    // More class than the workout asked for: the day is done, never more than done, and only the rest is extra
+    const lots = acct(weeks, today, plus(missed, hardClasses(d.date)), { horizon: from });
+    assert.equal(lots.parts.a, full.parts.a, `${name}: capped at the day's plan`);
+    assert.equal(glyphAt(lots, d.date), glyphAt(full, d.date), name);
+    assert.equal(lots.feed.find((f) => f.kind === "stood_in" && f.date === d.date)?.delta, "full credit", name);
+    assert.ok(lots.feed.some((f) => f.kind === "extra_workout" && f.date === d.date), `${name}: what's left over is extra`);
+    assert.ok(lots.extra.workouts <= miss.extra.workouts + 4 && lots.extra.workouts >= miss.extra.workouts + 2, `${name}: a class used up whole isn't an extra workout too`);
+
+    // The workout was done as well: the class is plain extra work, as before
+    const both = acct(weeks, today, plus(done, [yoga(d.date)]), { horizon: from });
+    assert.equal(both.parts.a, full.parts.a, name);
+    assert.ok(!both.feed.some((f) => f.kind === "stood_in"), name);
+    assert.equal(both.feed.find((f) => f.kind === "extra_workout" && f.date === d.date)?.title, "Yoga 45 min", name);
+
+    // A day frozen by a snapshot (something else was logged on it) scores the same
+    const frozen = applySnapshots(weeks, [{ planDate: d.date, blocks: snapshotOf(d) }], today);
+    assert.ok(dayOf(frozen, d.date).frozen, name);
+    assert.equal(acct(frozen, today, plus(missed, [yoga(d.date)]), { horizon: from }).parts.a, one.parts.a, `${name}: frozen day`);
+
+    // Nowhere else is it missed: the lists, "Make up a missed workout", consistency
+    const logs = [...missed.logs, yoga(d.date)];
+    assert.deepEqual([...standInDays(weeks, logs).keys()], [d.date], name);
+    assert.ok(doneShare(d, missed.sets, logs, true) > 0 && doneShare(d, missed.sets, logs) === 0, name);
+    const rest = addDays(d.date, 3);
+    if (makeUpCandidates(weeks, rest).some((x) => x.date === d.date)) {
+      assert.ok(missedDays(weeks, rest, missed.sets, missed.logs).some((x) => x.date === d.date), name);
+      assert.ok(!missedDays(weeks, rest, missed.sets, [...missed.logs, ...hardClasses(d.date)]).some((x) => x.date === d.date), `${name}: nothing to make up`);
+    }
+    const active = new Set([...missed.sets.map((x) => x.plan_date ?? x.date), ...missed.logs.filter(countsForDay).map((l) => l.date)]);
+    const short = consistency(weeks, active, today)!;
+    const kept = consistency(weeks, new Set([...active, ...standInDays(weeks, logs).keys()]), today)!;
+    assert.equal(short.done, short.planned - 1, name);
+    assert.equal(kept.done, kept.planned, `${name}: counts as a session done`);
+  }
+});
+
+test("classes: never stand in for a test, the time trial or the race, or in the weeks where the plan wants less, every profile", () => {
+  for (const [name, p] of Object.entries(PROFILES)) {
+    const weeks = generatePlan(p);
+    const cases = [
+      ...weeks.flatMap((w) => w.days.filter((d) => d.blocks.some((b) => b.kind === "test")).map((d) => ({ w, d }))).slice(0, 2),
+      ...weeks.flatMap((w) => w.days.filter((d) => d.fixed).map((d) => ({ w, d }))),
+      ...weeks.filter((w) => ["tt", "taper", "race"].includes(w.phase)).flatMap((w) => w.days.filter((d) => !d.fixed).slice(0, 1).map((d) => ({ w, d }))),
+    ];
+    assert.ok(cases.some((c) => c.d.fixed) && cases.some((c) => !c.d.fixed), name);
+    for (const { w, d } of cases) {
+      assert.ok(!canStandIn(w, d), `${name} ${d.date}`);
+      const today = addDays(w.start, 7);
+      const from = addDays(w.start, -7);
+      const missed = without(logPlan(weeks, from, addDays(today, -1)), d.date);
+      const classes = hardClasses(d.date);
+      const r = acct(weeks, today, merge(missed, { sets: [], logs: classes }), { horizon: from });
+      assert.equal(r.parts.a, acct(weeks, today, missed, { horizon: from }).parts.a, `${name} ${d.date}: no credit`);
+      // (the plan's last day is "not logged yet" the day after: still open, not done)
+      assert.ok(["missed", "grace"].includes(glyphAt(r, d.date)!) && !r.feed.some((f) => f.kind === "stood_in"), `${name} ${d.date}: still missed`);
+      assert.equal(standInDays(weeks, classes).size, 0, name);
+      assert.equal(doneShare(d, missed.sets, [...missed.logs, ...classes]), 0, name);
+    }
+  }
+});
+
+test("skips: today's isn't charged until the day is over, and a class done instead gets the half it counts for back, every profile", () => {
+  for (const [name, p] of Object.entries(PROFILES)) {
+    const plain = generatePlan(p);
+    const a = plain.filter((w) => w.phase === "build" && !w.cutback).at(-1)!;
+    const d = a.days.find((x) => x.skippable && x.date > a.start && !x.blocks.some((b) => b.kind === "test"))!;
+    const from = addDays(a.start, -14);
+    const weeks = generatePlan(p, { skips: [d.date] });
+    const skips = [{ date: d.date, createdAt: d.date }];
+    const data = logPlan(weeks, from, addDays(d.date, -1));
+    // The day it's made: nothing is taken off
+    const onDay = acct(weeks, d.date, data, { horizon: from, skips });
+    assert.equal(onDay.parts.a, 100, name);
+    assert.equal(glyphAt(onDay, d.date), "skipped", name);
+    // The day after: it counts half, with nothing done
+    const next = addDays(d.date, 1);
+    const after = acct(weeks, next, data, { horizon: from, skips });
+    assert.ok(after.parts.a < 100, name);
+    assert.equal(after.feed.find((f) => f.kind === "skipped" && f.date === d.date)?.delta, "half credit", name);
+    // A class that day stands in for it, up to that half and never past it
+    const some = acct(weeks, next, merge(data, { sets: [], logs: [yoga(d.date, 20, 3)] }), { horizon: from, skips });
+    assert.ok(some.parts.a > after.parts.a && some.parts.a < 100, `${name}: ${after.parts.a} < ${some.parts.a} < 100`);
+    const all = acct(weeks, next, merge(data, { sets: [], logs: hardClasses(d.date) }), { horizon: from, skips });
+    assert.equal(all.parts.a, 100, `${name}: credit back`);
+    assert.equal(all.feed.find((f) => f.kind === "stood_in" && f.date === d.date)?.delta, "credit back", name);
+    assert.equal(glyphAt(all, d.date), "skipped", name);
+    // Restored the same day: exactly as if it had never been skipped
+    assert.deepEqual(acct(plain, d.date, data, { horizon: from }).parts, acct(generatePlan(p, { skips: [] }), d.date, data, { horizon: from, skips: [] }).parts, name);
+  }
+});
+
+test("skips: a skipped day stays where it is, so a skip is never left on a day with nothing to restore, every profile", () => {
+  for (const [name, p] of Object.entries(PROFILES)) {
+    const plain = generatePlan(p);
+    const a = plain.filter((w) => w.phase === "build" && !w.cutback).at(-1)!;
+    const tue = at(a, 1);
+    const sat = at(a, 5);
+    assert.ok(moveDay(a, tue, sat), `${name}: it can move while it isn't skipped`);
+    const w = weekForDate(generatePlan(p, { skips: [tue] }), a.start)!;
+    assert.ok(dayOf([w], tue).skipped, name);
+    assert.equal(moveDay(w, tue, sat), null, `${name}: not moved while skipped`);
+    assert.equal(moveDay(w, at(a, 2), tue), null, `${name}: nothing trades places with it`);
+    assert.equal(catchUp(w, a.start, tue), null, `${name}: no catch-up onto a skipped today`);
+    assert.ok(moveDay(w, at(a, 2), sat), `${name}: the other days still move`);
+    // A skip saved for a date with no workout (left by an older build) changes nothing
+    assert.deepEqual(generatePlan(p, { skips: [sat] }), plain, name);
   }
 });
 

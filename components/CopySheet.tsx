@@ -9,7 +9,7 @@
 
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { addDays, dowName, fmtShort, type ISODate } from "@/lib/plan/dates.ts";
-import { doneShare, missedDays, MAKEUP_MAX, type AcctLog } from "@/lib/plan/accountability.ts";
+import { canStandIn, doneShare, missedDays, MAKEUP_MAX, type AcctLog } from "@/lib/plan/accountability.ts";
 import { canAdd, canCopy, copyNote, dayTitle, makeUpSource, ownBlocks, planDateOf, weekForDate, MAKEUP_DAYS, PHASE_NAMES, type Day, type Week } from "@/lib/plan/generate.ts";
 import { compareDays, dayIntensity, fitBadge, fitWarning, COPY_TOLERANCE, type CopyFit, type Intensity } from "@/lib/plan/intensity.ts";
 import type { BlockKind } from "@/lib/plan/templates.ts";
@@ -85,7 +85,7 @@ export function CopiedLine({ day, logged }: { day: Day; logged: Set<ISODate> }) 
   const own = titleOf({ ...day, blocks: replaced });
   // A missed day of the week before, repeated here: a make-up, not extra work
   const src = makeUpSource(api.weeks, day);
-  const makeUp = !!src && doneShare(src, sets, api.logs) < MAKEUP_MAX;
+  const makeUp = !!src && doneShare(src, sets, api.logs, canStandIn(weekForDate(api.weeks, src.date), src)) < MAKEUP_MAX;
   return (
     <div className="flex flex-col text-sm text-muted">
       <div className="flex items-center justify-between gap-2">

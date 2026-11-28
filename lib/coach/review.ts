@@ -9,6 +9,7 @@ import { duration } from "../plan/format.ts";
 import { sessions } from "../plan/progress.ts";
 import { MODE_NAMES, type RunMode } from "../plan/shape.ts";
 import { swapsShown } from "../plan/swaps.ts";
+import { standInDays } from "../plan/accountability.ts";
 import type { Warning } from "../plan/warnings.ts";
 import type { LogRow, SetRow } from "../types.ts";
 
@@ -52,7 +53,7 @@ export function context(o: { name: string | null; weeks: Week[]; logs: LogRow[];
   const from = addDays(o.today, -21);
   const recent = o.logs.filter((l) => l.date >= from && l.date <= o.today && !l.auto);
   const runs = recent.map((l) =>
-    [l.date, dowName(l.date), l.kind === "check" ? "morning check-in" : l.kind === "class" ? `${l.title ?? "fitness"} class (extra)` : l.title ?? l.kind, l.km != null ? `${l.km} km` : "", l.duration_sec ? duration(l.duration_sec) : "", l.rpe ? `effort ${l.rpe}/10` : "",
+    [l.date, dowName(l.date), l.kind === "check" ? "morning check-in" : l.kind === "class" ? `${l.title ?? "fitness"} class` : l.title ?? l.kind, l.km != null ? `${l.km} km` : "", l.duration_sec ? duration(l.duration_sec) : "", l.rpe ? `effort ${l.rpe}/10` : "",
       Object.keys(l.pain ?? {}).length ? `pain ${Object.entries(l.pain).map(([k, v]) => `${k} ${v}`).join(", ")}` : "", l.notes ? `notes: "${l.notes.slice(0, 200)}"` : ""].filter(Boolean).join(" · "),
   );
   const keys = [...new Set(o.sets.filter((s) => s.date >= from).map((s) => s.exercise_key))];
@@ -63,6 +64,8 @@ export function context(o: { name: string | null; weeks: Week[]; logs: LogRow[];
   const planned = o.weeks.flatMap((w) => w.days.map((d) => ({ w, d })));
   const past = planned.filter(({ d }) => d.date >= addDays(o.today, -7) && d.date < o.today);
   const loggedDates = new Set([...o.logs.filter((l) => l.kind !== "check" && l.kind !== "class").map((l) => l.date), ...o.sets.map((s) => s.plan_date ?? s.date)]);
+  // A class done on a planned day in place of its workout: not a gap
+  const stoodIn = standInDays(o.weeks, o.logs);
   const coming = planned.filter(({ d }) => d.date >= o.today && d.date < addDays(o.today, 7));
   const line = ({ w, d }: { w: Week; d: Week["days"][number] }) =>
     `${d.date} ${dowName(d.date)} [${PHASE_NAMES[w.phase]}${w.cutback ? ", cutback" : ""}] ${d.skipped ? "SKIPPED" : d.blocks.map((b) => b.title).join(" + ")}${d.added ? " (extra workout the athlete added on a rest day)" : d.skippable && !d.skipped ? "" : " (can't skip)"}`;
@@ -72,7 +75,7 @@ export function context(o: { name: string | null; weeks: Week[]; logs: LogRow[];
   return [
     `Today: ${o.today} (${dowName(o.today)}). Athlete: ${o.name ?? "athlete"}.${o.fitness && o.goal ? ` Current 5K fitness ${o.fitness}, goal ${o.goal}.` : ` Plan: ${MODE_NAMES[o.mode ?? "none"].toLowerCase()}, no time goal.`}`,
     o.warnings.length ? `App warnings now: ${o.warnings.map((w) => w.message).join(" ")}` : "No pain warnings right now.",
-    `Last 7 days planned vs done:\n${past.map((x) => `${line(x)} → ${loggedDates.has(x.d.date) ? "done" : x.d.skipped ? "skipped" : "nothing logged"}`).join("\n") || "none"}`,
+    `Last 7 days planned vs done:\n${past.map((x) => `${line(x)} → ${loggedDates.has(x.d.date) ? "done" : x.d.skipped ? "skipped" : stoodIn.has(x.d.date) ? "did a class instead (counts for the day)" : "nothing logged"}`).join("\n") || "none"}`,
     `Sessions and check-ins, last 3 weeks:\n${runs.join("\n") || "none"}`,
     `Lifts, last 3 weeks (oldest → newest):\n${lifts.join("\n") || "none"}`,
     ...(swapped.length ? [`Exercises the athlete chose to swap (planned on purpose, not gaps):\n${swapped.join("\n")}`] : []),

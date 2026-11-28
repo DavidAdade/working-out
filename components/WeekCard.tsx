@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { PHASE_NAMES, weekLongRunKm, type Week } from "@/lib/plan/generate.ts";
 import { countsForDay, type LogRow, type SetRow } from "@/lib/types";
+import { standInDays } from "@/lib/plan/accountability.ts";
 import DayCard, { RestRow, type OnMoves } from "./DayCard";
 import { restDates, useCopy } from "./CopySheet";
 import { useDates } from "./DateLabels";
@@ -36,13 +37,17 @@ export default function WeekCard({
   const active = week.days.filter((d) => !d.skipped && !d.added);
   const canAdd = !!useCopy();
   const past = active.filter((d) => d.date <= today);
-  const done = active.filter((d) => logged.has(d.date)).length;
+  // A past day with a class logged in place of its workout is done another way (today's can still be done or moved)
+  const stoodIn = standInDays([week], logs);
+  const classesFor = (d: { date: string }) => (d.date < today && !logged.has(d.date) ? stoodIn.get(d.date) : undefined);
+  const done = active.filter((d) => logged.has(d.date) || classesFor(d)).length;
   const km = weekLongRunKm(week);
   const dates = useDates();
   const units = useUnits();
   const moved = week.days.filter((d) => d.movedFrom);
   // Putting the week back would hand logged sets to a different workout
-  const canReset = moved.length > 0 && moved.every((d) => !logged.has(d.date) && !logged.has(d.movedFrom!));
+  // (and a skip is saved by date: a skipped day stays where it is until it's restored)
+  const canReset = moved.length > 0 && moved.every((d) => !d.skipped && !logged.has(d.date) && !logged.has(d.movedFrom!));
   // Closed weeks render nothing inside, so a long plan stays light
   const [isOpen, setOpen] = useState(open);
 
@@ -79,7 +84,7 @@ export default function WeekCard({
             .sort((a, b) => (a.date < b.date ? -1 : 1))
             .map(({ date, d }) =>
               d ? (
-                <DayCard key={date} week={week} day={d} today={today} logged={logged} onSkip={onSkip} onMoves={onMoves} todayAbove={todayAbove} />
+                <DayCard key={date} week={week} day={d} today={today} logged={logged} onSkip={onSkip} onMoves={onMoves} todayAbove={todayAbove} classes={classesFor(d)} />
               ) : (
                 <RestRow key={date} date={date} today={today} logged={logged} />
               ),

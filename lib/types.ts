@@ -61,13 +61,17 @@ export interface SetRow {
   plan_date: string | null;
 }
 
-/** "check" is a morning check-in: pain scores only. "class" is a fitness class (title = the activity): always extra work */
+/** "check" is a morning check-in: pain scores only. "class" is a fitness class (title = the activity): extra work, or a stand-in for a planned day's workout that wasn't done */
 export type LogKind = "run" | "test" | "strength" | "walk" | "check" | "class";
 
 /** Quick picks in the "Log a class" sheet; anything else is typed in as "Other" */
 export const CLASS_ACTIVITIES = ["Yoga", "Pilates", "Spin", "HIIT", "Swim", "Barre", "Boxing"] as const;
 
-/** Does this log count toward its day's planned workout? Check-ins, auto logs and classes never do */
+/**
+ * Does this log make its day "logged" (which locks the day: no move, swap or copy)? Check-ins, auto logs and classes
+ * never do. A class can still stand in for the day's workout in the Score and the day lists: canStandIn and
+ * standInDays in lib/plan/accountability.ts.
+ */
 export const countsForDay = (l: { kind: string; auto?: boolean }) => l.kind !== "check" && l.kind !== "class" && !l.auto;
 
 export interface LogRow {

@@ -470,6 +470,8 @@ export function rearrange(w: Week, place: [ISODate, ISODate][]): Move[] | null {
   for (const [from, to] of place) {
     const d = w.days.find((x) => x.date === from);
     if (!d) return null;
+    // A skip is saved by date: moving a skipped day would leave the skip behind, on a day with nothing to restore
+    if (d.skipped && to !== from) return null;
     moves.set(origin(d), to);
   }
   if (!arrange(w, moves)) return null;
@@ -483,7 +485,7 @@ export function moveDay(w: Week, from: ISODate, to: ISODate): Move[] | null {
 
 /**
  * Do a missed workout today. Today's own workout goes to the next free day this week,
- * or to the missed day when there is none.
+ * or to the missed day when there is none. Not while today is skipped (restore it first).
  */
 export function catchUp(w: Week, missed: ISODate, today: ISODate): Move[] | null {
   if (!w.days.some((d) => d.date === today)) return rearrange(w, [[missed, today]]);

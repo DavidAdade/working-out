@@ -16,7 +16,8 @@ import { SwapSheet, useSwap } from "./SwapSheet";
 import { groupColor, SupersetSheet, useSuperset, type SheetRow } from "./Superset";
 import { useWorkout, WorkoutBar } from "./Workout";
 import { takeGoto, useGotoListener, type Goto } from "./RestTimer";
-import { useUnits } from "./Units";
+import { useDayTitle, useUnits } from "./Units";
+import { SkipSheet } from "./SkipSheet";
 
 const CHIP: Record<BlockKind, { label: string; cls: string }> = {
   run: { label: "Run", cls: "bg-accent text-on-accent" },
@@ -90,6 +91,8 @@ export function DayBlocks({
   const swapApi = useSwap();
   const supersetApi = useSuperset();
   const [swapping, setSwapping] = useState<{ bi: number; ii: number } | null>(null);
+  const [skipping, setSkipping] = useState(false);
+  const titleOf = useDayTitle();
   // Past days and today log on their own date; the next week's workouts can be done early and log under today
   const early = day.date > today && daysBetween(today, day.date) < 7;
   const logDate = day.date <= today ? day.date : early ? today : null;
@@ -596,11 +599,30 @@ export function DayBlocks({
             </button>
           )}
           {onSkip && day.skippable && (
-            <button className="min-h-11 text-sm text-muted underline underline-offset-2" onClick={() => onSkip(day.date, true)}>
+            <button className="min-h-11 text-sm text-muted underline underline-offset-2" onClick={() => setSkipping(true)}>
               Skip this day (4-day week)
             </button>
           )}
         </div>
+      )}
+      {skipping && onSkip && (
+        <SkipSheet
+          title={titleOf(day)}
+          carries={day.blocks.some((b) => b.carry)}
+          onMove={
+            onMove
+              ? () => {
+                  setSkipping(false);
+                  onMove();
+                }
+              : undefined
+          }
+          onSkip={() => {
+            setSkipping(false);
+            onSkip(day.date, true);
+          }}
+          onClose={() => setSkipping(false)}
+        />
       )}
     </div>
   );
