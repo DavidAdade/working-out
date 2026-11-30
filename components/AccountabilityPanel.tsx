@@ -215,7 +215,7 @@ const SYMBOLS: [Glyph, string, string][] = [
   ["moved", "Moved", "done on another day, or made up"],
   ["extra", "Extra", "work on a day off"],
   ["eased", "Eased", "the plan cut it back for pain: counts as done"],
-  ["grace", "Not logged yet", "yesterday or today, still open"],
+  ["grace", "Not done yet", "this week or yesterday, still open"],
 ];
 
 function Hero({ r }: { r: Accountability }) {
@@ -306,7 +306,7 @@ function HowScored({ mode }: { mode: RunMode }) {
           <b className="text-ink">These never cost you:</b> rest days, cutback weeks, moving a day, swapping an exercise, or the plan easing off for pain.
         </li>
         <li>
-          <b className="text-ink">Skip beats miss.</b> A skipped day counts half; a missed one counts nothing. Yesterday isn&apos;t a miss until today is over.
+          <b className="text-ink">Skip beats miss.</b> A skipped day counts half; a missed one counts nothing. A workout isn&apos;t a miss until its week is over: move it to any day that&apos;s left.
         </li>
         <li>
           <b className="text-ink">A class instead of the workout</b> counts for that day by its time and effort, up to what the workout asked for. On a day you also trained, or a day off, it&apos;s extra work. It never stands in for a test{mode === "program" ? ", the time trial or the race" : ""}.

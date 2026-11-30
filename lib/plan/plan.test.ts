@@ -1295,7 +1295,17 @@ test("accountability: yesterday gets a grace day, today only adds", () => {
   assert.ok(r.feed.some((f) => f.kind === "grace" && f.date === addDays(today, -1)));
   assert.equal(r.weeks[0].days[2].glyph, "grace");
   assert.equal(r.weeks[0].days[3].glyph, "today");
-  assert.ok(acct(weeks, addDays(today, 1), full).parts.a < 100, "two days ago unlogged counts");
+  // A workout with nothing done isn't a miss while its week is under way: it can still be done or moved
+  const fri = acct(weeks, addDays(today, 1), full);
+  assert.equal(fri.score, 100, "an undone workout costs nothing before the week ends");
+  assert.equal(fri.weeks[0].days[2].glyph, "grace");
+  assert.ok(fri.feed.some((f) => f.kind === "grace" && f.date === addDays(today, -1) && /not done yet/.test(f.title)));
+  assert.ok(!fri.feed.some((f) => f.kind === "missed"));
+  // Once the week is over it is one (Sunday is yesterday then, with its own grace day)
+  const monday = addDays(mondayOf(today), 7);
+  const after = acct(weeks, monday, full);
+  assert.ok(after.parts.a < 100, "an undone workout counts once the week is over");
+  assert.ok(after.feed.some((f) => f.kind === "missed" && f.date === addDays(today, -1)));
   const part = logPlan(weeks, today, today);
   assert.equal(acct(weeks, today, { sets: [...full.sets, ...part.sets.slice(0, 4)], logs: [...full.logs, ...part.logs] }).score, 100, "part of today never lowers it");
   // Logging on yesterday late never lowers the Score there and then: part of its workout counts as far as it goes,
@@ -1309,6 +1319,38 @@ test("accountability: yesterday gets a grace day, today only adds", () => {
     const x = acct(weeks, today, { sets: [...full.sets, other], logs: full.logs });
     assert.equal(x.score, 100, "extra work on yesterday never lowers it");
     assert.equal(x.weeks[0].days[2].glyph, "grace");
+  }
+});
+
+test("accountability: an undone workout isn't a miss until its week is over, every profile and plan shape", () => {
+  for (const [name, p] of Object.entries({ ...PROFILES, ...OPEN_PROFILES })) {
+    const weeks = generatePlan(p);
+    const a = p.runMode ? weeks[1] : weeks.filter((w) => w.phase === "build" && !w.cutback).at(-1)!;
+    const d = a.days.find((x) => !x.fixed)!;
+    const from = addDays(a.start, -7);
+    // The week's last day, with every other workout before it done
+    const sun = addDays(a.start, 6);
+    assert.ok(d.date < addDays(sun, -1), name);
+    const all = logPlan(weeks, from, addDays(sun, -1));
+    const missed = without(all, d.date);
+    const mid = acct(weeks, sun, missed, { horizon: from });
+    assert.equal(mid.parts.a, acct(weeks, sun, all, { horizon: from }).parts.a, `${name}: costs nothing while it can still be done`);
+    assert.equal(glyphAt(mid, d.date), "grace", name);
+    // The Monday after, it's a miss
+    const next = addDays(a.start, 7);
+    const late = acct(weeks, next, missed, { horizon: from });
+    assert.ok(late.parts.a < acct(weeks, next, all, { horizon: from }).parts.a, `${name}: counts once the week is over`);
+    assert.equal(glyphAt(late, d.date), "missed", name);
+  }
+  // The time trial and the race can't move: not done, they count from the day after yesterday
+  for (const [name, p] of Object.entries(PROFILES)) {
+    const weeks = generatePlan(p);
+    for (const w of weeks)
+      for (const d of w.days.filter((x) => x.fixed && x.blocks.length && x.date < addDays(w.start, 5))) {
+        const today = addDays(d.date, 2);
+        const r = acct(weeks, today, without(logPlan(weeks, addDays(w.start, -7), addDays(today, -1)), d.date), { horizon: addDays(w.start, -7) });
+        assert.equal(glyphAt(r, d.date), "missed", `${name} ${d.date}`);
+      }
   }
 });
 
@@ -1877,7 +1919,7 @@ test("accountability: a matched copy done scores like the plan, a mismatched one
     assert.ok(!fit.match && fit.credit < 1, name);
     assert.equal(score(at(a, 4)).parts.a, Math.round(fit.credit * 1000) / 10, name);
     // Not done: a plain miss, nothing more
-    const missed = acct(generatePlan(p, { copies: [{ planDate: target, source: at(builds[0], 0) }] }), addDays(target, 2), { sets: [], logs: [] }, { horizon: target });
+    const missed = acct(generatePlan(p, { copies: [{ planDate: target, source: at(builds[0], 0) }] }), addDays(a.start, 7), { sets: [], logs: [] }, { horizon: target });
     assert.ok(missed.feed.some((f) => f.kind === "missed" && f.date === target), name);
     assert.ok(!missed.feed.some((f) => f.kind === "copied"), name);
   }

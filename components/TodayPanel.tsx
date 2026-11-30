@@ -16,7 +16,7 @@ import { GATES, gatesFor, tracksKnee, type LogRow, type ProfileRow } from "@/lib
 import { Chip, DayBlocks } from "./DayView";
 import { useDates } from "./DateLabels";
 import WeekCard, { loggedDates } from "./WeekCard";
-import { MoveSheet, moveNote, moveTargets, type OnMoves } from "./DayCard";
+import { MoveHereSheet, MoveSheet, moveNote, moveSources, moveTargets, type OnMoves } from "./DayCard";
 import { ScoreLink, type ScoreInputs } from "./AccountabilityPanel";
 import { ClassLines, ClassSheet } from "./ClassSheet";
 import { useGoalsHidden } from "./GoalsHidden";
@@ -72,6 +72,9 @@ export default function TodayPanel({ profile, settings, weeks, logs, today, fitn
   // Workouts of the last 7 days that weren't done: today's rest day can make one up
   const toMakeUp = useMissed(today);
   const [classing, setClassing] = useState(false);
+  // A rest day: bring one of the week's workouts to today, and rest on its day instead
+  const [pulling, setPulling] = useState(false);
+  const canPull = !!week && !day && !logged.has(today) && moveSources(week, today, today, logged).length > 0;
   const canMove = !!week && !!day && !day.fixed && !logged.has(today) && moveTargets(week, today, today, logged).some((t) => t.moves);
   // Planned days with a class logged on them: done another way, never "missed"
   const stoodIn = useMemo(() => standInDays(weeks, logs), [weeks, logs]);
@@ -173,6 +176,11 @@ export default function TodayPanel({ profile, settings, weeks, logs, today, fitn
                 Make up a missed workout
               </button>
             )}
+            {canPull && (
+              <button className="btn-ghost" onClick={() => setPulling(true)}>
+                Move a workout to today
+              </button>
+            )}
             {canAddToday && (
               <button className="btn-ghost" onClick={() => setAdding("any")}>
                 Add a workout
@@ -189,6 +197,19 @@ export default function TodayPanel({ profile, settings, weeks, logs, today, fitn
           </div>
           <ClassLines logs={logs} date={today} />
           {adding && <CopySheet day={restDay(today)} today={today} logged={logged} makeUp={adding === "missed"} onClose={() => setAdding(null)} />}
+          {pulling && week && (
+            <MoveHereSheet
+              week={week}
+              date={today}
+              today={today}
+              logged={logged}
+              onClose={() => setPulling(false)}
+              onPick={(moves, d) => {
+                setPulling(false);
+                onMoves(week.start, moves, moveNote(week, d, today, today));
+              }}
+            />
+          )}
           {early && next && (
             <div className="border-t border-line pt-2.5">
               <div className="label mb-1">
@@ -242,9 +263,9 @@ function CatchUpCard({
   const to = day ? moves.find((x) => x.from === (day.movedFrom ?? day.date))?.to : undefined;
   return (
     <article className="card gap-2">
-      <div className="label">Missed {dowName(missed)}</div>
+      <div className="label">Not done yet · {dowName(missed)}</div>
       <p>
-        <b>{titleOf(m)}</b> isn&apos;t logged.
+        <b>{titleOf(m)}</b> isn&apos;t logged. It only counts against you if the week ends without it.
         {day && to ? <span className="text-muted">{to > today ? ` Doing it today moves today's ${titleOf(day)} to ${dowName(to)}.` : ` Doing it today takes the place of today's ${titleOf(day)}.`}</span> : null}
       </p>
       <div className="flex flex-wrap items-center gap-2">

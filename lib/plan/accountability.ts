@@ -337,6 +337,8 @@ interface Tally {
   active: boolean;
   counted: boolean;
   grace: boolean;
+  /** In grace as a workout of the week under way that can still be done or moved (before yesterday) */
+  open?: boolean;
   /** Sets beyond the plan, by key */
   extraSets: Map<string, { n: number; onDay: boolean; light: boolean }>;
   /** Unplanned runs and walks */
@@ -480,6 +482,7 @@ export function accountability(input: AccountabilityInput): Accountability {
   const finished = input.today >= planEnd;
   const today = finished ? planEnd : input.today;
   const yesterday = addDays(today, -1);
+  const thisWeek = mondayOf(today);
   const horizon = input.horizon && input.horizon > planStart ? input.horizon : planStart;
   const from = [addDays(today, -(WINDOW_DAYS - 1)), horizon].sort().at(-1)!;
   const tallyFrom = [addDays(mondayOf(today), -7 * (STREAK_WEEKS - 1)), horizon].sort().at(-1)!;
@@ -727,10 +730,14 @@ export function accountability(input: AccountabilityInput): Accountability {
       const own = liftC + runC + t.walkC;
       const raw = own + standIn(t, t.fullU - own);
       const c = raw * t.copyF;
+      // A workout can be shuffled around its week, so one with nothing done isn't a miss until the week is over:
+      // it can still be moved to a day that's left (never the time trial or the race, which stay on their day)
+      const open = !finished && t.date >= thisWeek && t.date < today && !t.day?.fixed;
       // Yesterday with nothing toward its workout is in grace for the whole of today, whatever else was logged on
       // it: saving late (extra work on it, say) never lowers the Score there and then
-      if (t.date === yesterday && !(c > 0) && t.madeUpOn !== today) {
+      if ((t.date === yesterday || open) && !(c > 0) && t.madeUpOn !== today) {
         t.grace = true;
+        t.open = open && t.date < yesterday;
       } else if (t.date === today || t.date === yesterday) {
         // Today's own workout, or yesterday's still being logged or made up: only what's done so far counts
         t.u = raw;
@@ -748,8 +755,10 @@ export function accountability(input: AccountabilityInput): Accountability {
   const weekPct = new Map<Week, number | null>();
   for (const w of new Set(tallies.map((t) => t.week))) {
     if (!w) continue;
-    const xs = tallies.filter((t) => t.week === w && t.counted);
-    const u = xs.reduce((s, t) => s + t.u, 0);
+    // A workout still open this week isn't in the Score yet, but the week isn't "kept" without it: extra work
+    // done in its place scores once it's done (as it did when the day counted as missed)
+    const xs = tallies.filter((t) => t.week === w && (t.counted || t.open));
+    const u = xs.reduce((s, t) => s + (t.open ? t.fullU : t.u), 0);
     weekPct.set(w, u > 0 ? (100 * xs.reduce((s, t) => s + t.c, 0)) / u : null);
   }
   const whyNoExtra = (t: Tally): string | null => {
@@ -988,7 +997,9 @@ function feedFor(t: Tally, noExtra: string | null, noRun: string | null, part: s
     const liftC = t.lines.reduce((s, l) => s + l.c, 0);
     // All of it done: a mismatched copy's lower credit counts as all of it here
     const want = t.fullU * t.copyF;
-    if (t.grace) out.push({ id: id("grace"), kind: "grace", date: t.date, tone: "neutral", title: `${title}: not logged yet`, detail: "Log it today and it counts in full", delta: "not counted yet" });
+    // Still in the week under way: it can be done, or moved to a day that's left
+    if (t.grace && t.date >= mondayOf(today) && !t.day?.fixed) out.push({ id: id("grace"), kind: "grace", date: t.date, tone: "neutral", title: `${title}: not done yet`, detail: "Do it or move it before the week ends and it counts in full", delta: "not counted yet" });
+    else if (t.grace) out.push({ id: id("grace"), kind: "grace", date: t.date, tone: "neutral", title: `${title}: not logged yet`, detail: "Log it today and it counts in full", delta: "not counted yet" });
     else if (t.date === today) {
       if (t.c > 0) out.push({ id: id("today"), kind: t.c >= want - 1e-9 ? "done" : "partial", date: t.date, tone: "good", title: `${title}: in progress`, delta: liftU && !stood ? `${liftC}/${liftU} sets` : "counted" });
     } else if (t.c <= 0) out.push({ id: id("miss"), kind: "missed", date: t.date, tone: "bad", title: `Missed: ${title}`, delta: "missed" });

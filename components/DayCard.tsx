@@ -34,6 +34,15 @@ export function moveTargets(week: Week, from: ISODate, today: ISODate, logged: S
   });
 }
 
+/** The week's workouts that can go to `to` (a rest day, from today on): not done, skipped or fixed */
+export function moveSources(week: Week, to: ISODate, today: ISODate, logged: Set<ISODate>) {
+  return week.days.flatMap((day) => {
+    if (day.skipped || day.fixed || logged.has(day.date)) return [];
+    const moves = moveTargets(week, day.date, today, logged).find((t) => t.date === to)?.moves;
+    return moves ? [{ day, moves }] : [];
+  });
+}
+
 /** One day of the plan: a one-line summary that opens to its workout, with Skip and Move. */
 export default function DayCard({
   week,
@@ -131,7 +140,14 @@ export default function DayCard({
             </p>
           )}
           {todayAbove && isToday ? (
-            <p className="text-sm text-muted">Today&apos;s workout is above.</p>
+            <div className="flex flex-wrap items-center justify-between gap-x-3">
+              <p className="text-sm text-muted">Today&apos;s workout is above.</p>
+              {canMove && (
+                <button className="btn-ghost" onClick={() => setMoving(true)}>
+                  Move to another day
+                </button>
+              )}
+            </div>
           ) : (
             <DayBlocks day={day} onSkip={onSkip} today={today} onMove={canMove ? () => setMoving(true) : undefined} onCopy={canCopy ? () => setCopying(true) : undefined} />
           )}
@@ -219,21 +235,112 @@ export function MoveSheet({ week, day, today, logged, onClose, onPick }: { week:
   );
 }
 
-/** A rest day from today on, with "Add a workout": repeats any workout from the plan here (an added day) */
-export function RestRow({ date, today, logged }: { date: ISODate; today: ISODate; logged: Set<ISODate> }) {
+/** Pick one of the week's workouts to do on a rest day; the day it leaves becomes the rest day. */
+export function MoveHereSheet({ week, date, today, logged, onClose, onPick }: { week: Week; date: ISODate; today: ISODate; logged: Set<ISODate>; onClose: () => void; onPick: (moves: Move[], day: Day) => void }) {
+  const titleOf = useDayTitle();
+  const dates = useDates();
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const sources = moveSources(week, date, today, logged);
+  const name = (d: ISODate) => (d === today ? "today" : dowName(d));
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    document.addEventListener("keydown", onKey);
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    closeRef.current?.focus({ preventScroll: true });
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = overflow;
+    };
+  }, [onClose]);
+
+  return (
+    <div className="fixed inset-0 z-50 sheet-overlay flex items-end justify-center overscroll-contain bg-black/60 sm:items-center sm:p-4" onClick={onClose} role="presentation">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Move a workout to ${name(date)}`}
+        onClick={(e) => e.stopPropagation()}
+        className="sheet-max flex w-full max-w-[520px] flex-col gap-3 overflow-y-auto rounded-t-2xl border border-line bg-surface p-4 pb-[max(16px,env(safe-area-inset-bottom,0px))] sm:rounded-2xl"
+      >
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="label">Move a workout here</div>
+            <h3 className="truncate font-display text-xl font-bold">
+              {date === today ? "Today" : dowName(date)}
+              {dates.hide ? "" : ` ${fmtShort(date)}`}
+            </h3>
+          </div>
+          <button ref={closeRef} className="btn-ghost" onClick={onClose}>
+            Cancel
+          </button>
+        </div>
+        <ul className="flex flex-col gap-1.5">
+          {sources.map(({ day, moves }) => (
+            <li key={day.date}>
+              <button onClick={() => onPick(moves, day)} className="grid min-h-11 w-full grid-cols-[3.5rem_1fr_auto] items-center gap-2 rounded-lg border border-line px-3 py-2 text-left active:bg-sunk">
+                <span className="flex flex-col leading-tight">
+                  <b>{day.date === today ? "Today" : dowName(day.date)}</b>
+                  {!dates.hide && <span className="text-xs text-muted">{fmtShort(day.date)}</span>}
+                </span>
+                <span className="truncate text-sm">{titleOf(day)}</span>
+                <span className="text-sm font-semibold text-accent-ink">{day.date < today ? "Do it here" : "Move here"}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+        <p className="text-xs text-muted">The day it leaves becomes a rest day. Workouts stay in their week; a missed one only counts against your Score once the week is over.</p>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * A rest day from today on. "Move a workout here" brings one of the week's workouts to it (the two days trade
+ * places); "Add a workout" repeats any workout from the plan here as extra work (an added day).
+ */
+export function RestRow({ week, date, today, logged, onMoves, canAdd = true }: { week: Week; date: ISODate; today: ISODate; logged: Set<ISODate>; onMoves: OnMoves; canAdd?: boolean }) {
   const dates = useDates();
   const [adding, setAdding] = useState(false);
+  const [moving, setMoving] = useState(false);
+  const canMove = moveSources(week, date, today, logged).length > 0;
+  const link = "min-h-11 px-1 text-sm font-semibold text-ink underline underline-offset-2";
   return (
-    <div className="grid min-h-11 grid-cols-[2.75rem_1fr_auto] items-center gap-2.5 rounded-[10px] border border-dashed border-line px-3 py-1.5">
+    <div className="grid min-h-11 grid-cols-[2.75rem_1fr] items-center gap-x-2.5 rounded-[10px] border border-dashed border-line px-3 py-1.5">
       <span className="flex flex-col leading-tight text-muted">
         <b>{dowName(date)}</b>
         {!dates.hide && <span className="text-xs">{fmtShort(date)}</span>}
       </span>
-      <span className="text-sm text-muted">{date === today ? "Rest day · today" : "Rest day"}</span>
-      <button className="min-h-11 px-1 text-sm font-semibold text-ink underline underline-offset-2" onClick={() => setAdding(true)}>
-        Add a workout
-      </button>
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3">
+        <span className="text-sm text-muted">{date === today ? "Rest day · today" : "Rest day"}</span>
+        <span className="flex flex-wrap gap-x-3">
+          {canMove && (
+            <button className={link} onClick={() => setMoving(true)}>
+              Move a workout here
+            </button>
+          )}
+          {canAdd && (
+            <button className={link} onClick={() => setAdding(true)}>
+              Add a workout
+            </button>
+          )}
+        </span>
+      </div>
       {adding && <CopySheet day={restDay(date)} today={today} logged={logged} onClose={() => setAdding(false)} />}
+      {moving && (
+        <MoveHereSheet
+          week={week}
+          date={date}
+          today={today}
+          logged={logged}
+          onClose={() => setMoving(false)}
+          onPick={(moves, day) => {
+            setMoving(false);
+            onMoves(week.start, moves, moveNote(week, day, date, today));
+          }}
+        />
+      )}
     </div>
   );
 }

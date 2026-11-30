@@ -1,6 +1,6 @@
 // "Am I on track?" for any profile: a verdict built from its own plan, logs and tests.
 
-import { addDays, daysBetween, type ISODate } from "./dates.ts";
+import { addDays, daysBetween, mondayOf, type ISODate } from "./dates.ts";
 import { duration } from "./format.ts";
 import { makeUpDay, type Day, type PlanSettings, type Week } from "./generate.ts";
 import type { Fitness } from "./paces.ts";
@@ -33,11 +33,14 @@ export function consistency(weeks: Week[], activeDates: Set<ISODate>, today: ISO
   const first = [...activeDates].sort()[0];
   if (!first) return null;
   const from = [addDays(today, -28), first].sort()[1];
-  const planned = weeks.flatMap((w) => w.days).filter((d) => d.date >= from && d.date < today && !d.skipped && !d.added && d.blocks.length);
-  if (planned.length < 3) return null;
   // A missed day made up on a rest day counts as done
   const made = (d: Day) => makeUpDay(weeks, d);
-  return { done: planned.filter((d) => activeDates.has(d.date) || (!!made(d) && activeDates.has(made(d)!.date))).length, planned: planned.length };
+  const did = (d: Day) => activeDates.has(d.date) || (!!made(d) && activeDates.has(made(d)!.date));
+  // A workout of the week under way that isn't done yet can still be done or moved: not against you until the week ends
+  const open = (d: Day) => d.date >= mondayOf(today) && !d.fixed && !did(d);
+  const planned = weeks.flatMap((w) => w.days).filter((d) => d.date >= from && d.date < today && !d.skipped && !d.added && d.blocks.length && !open(d));
+  if (planned.length < 3) return null;
+  return { done: planned.filter(did).length, planned: planned.length };
 }
 
 /** Worst score per area this week vs the week before, e.g. "knee 1 ↓ from 3" */

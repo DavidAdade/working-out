@@ -80,13 +80,13 @@ export default function WeekCard({
               ))}
             </div>
           )}
-          {[...week.days.map((d) => ({ date: d.date, d })), ...(canAdd ? restDates(week, today, logged).map((date) => ({ date, d: null })) : [])]
+          {[...week.days.map((d) => ({ date: d.date, d })), ...restDates(week, today, logged).map((date) => ({ date, d: null }))]
             .sort((a, b) => (a.date < b.date ? -1 : 1))
             .map(({ date, d }) =>
               d ? (
                 <DayCard key={date} week={week} day={d} today={today} logged={logged} onSkip={onSkip} onMoves={onMoves} todayAbove={todayAbove} classes={classesFor(d)} />
               ) : (
-                <RestRow key={date} date={date} today={today} logged={logged} />
+                <RestRow key={date} week={week} date={date} today={today} logged={logged} onMoves={onMoves} canAdd={canAdd} />
               ),
             )}
           {canReset && (
